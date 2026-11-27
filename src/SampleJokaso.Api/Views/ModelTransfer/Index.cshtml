@@ -1,0 +1,81 @@
+@{
+    ViewData["Title"] = "型式データの取り込み・書き出し";
+}
+
+<div class="container pb-5" style="max-width: 980px;">
+    <h2 class="fs-4 fw-bold mb-3">📦 型式データの取り込み・書き出し</h2>
+
+    <div class="p-3 rounded shadow-sm border bg-white mb-3">
+        <div class="fw-bold mb-1">① 書き出し（バックアップ・見本）</div>
+        <div class="small text-muted mb-2">いまの型式マスターを、Excelで出します。バックアップとして、保管できます。また、同じ形のファイルを、取り込みで、読めます。</div>
+        <a class="btn btn-primary" href="/ModelTransfer/Export">📥 いまの型式マスターを書き出す</a>
+        <a class="btn btn-outline-secondary ms-2" href="/ModelTransfer/Template">📄 テンプレート（空）をダウンロード</a>
+    </div>
+
+    <div class="p-3 rounded shadow-sm border bg-white mb-3">
+        <div class="fw-bold mb-1">② 取り込み</div>
+        <div class="small text-muted mb-2">
+            必須は「メーカー」「型式」「処理方式」だけ。あとは、空欄なら、画面で新しく作るときと同じ初期値です。<br>
+            同じメーカー・型式が、すでにあれば、内容を<b>更新</b>します（報告書ができている型式は、更新前の内容が、過去の報告書に、残ります）。<br>
+            ファイルを選ぶと、まず<b>プレビュー</b>が出ます。エラーの行は、取り込まれません。
+        </div>
+        <input type="file" id="file" accept=".xlsx" class="form-control mb-2" style="max-width: 460px;">
+        <div id="msg" class="mb-2"></div>
+        <div id="summary" class="mb-2 fw-bold"></div>
+        <div style="overflow-x:auto;"><table class="table table-sm table-bordered align-middle" id="tbl" style="display:none; font-size:.85rem;">
+            <thead class="table-light"><tr><th>行</th><th>状態</th><th>メーカー</th><th>型式</th><th>処理方式</th><th>内容</th></tr></thead>
+            <tbody></tbody>
+        </table></div>
+        <button class="btn btn-success mt-2" id="btnExec" style="display:none;">この内容で、取り込む</button>
+    </div>
+
+    <div class="small text-muted">
+        型式マスターは、毎日の自動バックアップ（データベース全体）にも、入っています。この書き出しは、人が読める形で、別に控えたいとき、または、別の環境に、移したいときに使えます。
+    </div>
+</div>
+
+<script>
+    (function () {
+        const fileEl = document.getElementById('file'), msg = document.getElementById('msg'), summary = document.getElementById('summary'),
+            tbl = document.getElementById('tbl'), tbody = tbl.querySelector('tbody'), btn = document.getElementById('btnExec');
+        const token = function () { const t = document.querySelector('input[name="__RequestVerificationToken"]'); return t ? t.value : ''; };
+        function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+        function setMsg(html, cls) { msg.innerHTML = html ? '<div class="alert alert-' + cls + ' py-2 mb-0">' + html + '</div>' : ''; }
+        function post(url) {
+            const fd = new FormData(); fd.append('file', fileEl.files[0]);
+            return fetch(url, { method: 'POST', body: fd, headers: { 'RequestVerificationToken': token() } });
+        }
+        fileEl.addEventListener('change', async function () {
+            setMsg('', ''); summary.textContent = ''; tbody.innerHTML = ''; tbl.style.display = 'none'; btn.style.display = 'none';
+            if (!fileEl.files.length) return;
+            const res = await post('/ModelTransfer/Preview');
+            if (!res.ok) { setMsg(esc(await res.text()), 'danger'); return; }
+            const r = await res.json();
+            if (r.fatalError) { setMsg(esc(r.fatalError), 'danger'); return; }
+            summary.textContent = '新規 ' + r.newCount + ' 件／更新 ' + r.updateCount + ' 件／変更なし ' + r.sameCount + ' 件／エラー ' + r.errorCount + ' 件';
+            const color = { '新規': '#16a34a', '更新': '#d97706', '変更なし': '#64748b', 'エラー': '#dc2626' };
+            tbody.innerHTML = r.rows.map(function (x) {
+                const detail = x.errors.length ? x.errors.map(function (e) { return '<div class="text-danger">' + esc(e) + '</div>'; }).join('')
+                    : x.changes.length ? x.changes.map(esc).join('<br>') : '';
+                return '<tr><td>' + x.rowNumber + '</td><td><b style="color:' + color[x.status] + '">' + x.status + '</b></td><td>' + esc(x.maker) +
+                    '</td><td>' + esc(x.modelName) + '</td><td>' + esc(x.treatmentType) + '</td><td>' + detail + '</td></tr>';
+            }).join('');
+            tbl.style.display = r.rows.length ? '' : 'none';
+            btn.style.display = (r.newCount + r.updateCount) > 0 ? '' : 'none';
+            if (r.rows.length === 0) setMsg('取り込む行が、ありません。', 'warning');
+        });
+        btn.addEventListener('click', async function () {
+            if (!confirm('取り込みます。よろしいですか？（エラーの行は、取り込まれません）')) return;
+            btn.disabled = true;
+            const res = await post('/ModelTransfer/Execute');
+            btn.disabled = false;
+            if (!res.ok) { setMsg(esc(await res.text()), 'danger'); return; }
+            const r = await res.json();
+            let html = '取り込みました：新規 ' + r.created + ' 件、更新 ' + r.updated + ' 件、取り込まず ' + r.skipped + ' 件。';
+            if (r.failures.length) html += '<br><b>失敗：</b><br>' + r.failures.map(esc).join('<br>');
+            setMsg(html, r.failures.length ? 'warning' : 'success');
+            btn.style.display = 'none';
+        });
+    })();
+</script>
+@Html.AntiForgeryToken()

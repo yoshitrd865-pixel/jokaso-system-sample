@@ -1,0 +1,156 @@
+@using SampleJokaso.Core.Entities
+@using SampleJokaso.Api.Controllers
+@model ClientRequest
+@{
+    var r = Model;
+    bool isViewer = (bool)ViewBag.IsViewer;
+    var photoIds = (List<int>)ViewBag.PhotoIds;
+    bool repair = r.Kind == ClientRequest.KindRepair;
+    bool sent = Context.Request.Query["sent"] == "1";
+    ViewData["Title"] = RequestController.KindName(r.Kind);
+    string? gmap = r.Latitude is double la && r.Longitude is double lo
+        ? $"https://www.google.com/maps/search/?api=1&query={la.ToString(System.Globalization.CultureInfo.InvariantCulture)},{lo.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+        : null;
+    string? tel = string.IsNullOrWhiteSpace(r.Phone) ? null : new string(r.Phone.Where(c => char.IsDigit(c) || c == '+').ToArray());
+}
+@if (gmap != null)
+{
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+    @await Html.PartialAsync("_MapStyle")
+}
+<style>
+    .rd { max-width: 760px; margin: 0 auto; }
+    .rd-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px 16px; margin-top: 12px; }
+    .rd-kv { display: grid; grid-template-columns: 7.5em 1fr; gap: 8px 12px; }
+    .rd-kv dt { color: #64748b; font-weight: 400; }
+    .rd-kv dd { margin: 0; white-space: pre-line; word-break: break-all; }
+    .rd-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+    .rd-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid #cbd5e1; }
+    .rd-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .rd-acts .btn { flex: 1 1 160px; font-weight: 700; }
+</style>
+
+<div class="rd">
+    <a href="/Request" class="text-secondary">← 依頼の一覧に戻る</a>
+    @if (sent)
+    {
+        <div class="alert alert-success mt-2 mb-0">✔ 会社に送りました。受け付けたら、ここの「状態」が変わります。</div>
+    }
+    <h2 class="fs-4 fw-bold mt-2 mb-0">@(repair ? "🔧" : "＋") @RequestController.KindName(r.Kind)</h2>
+
+    <div class="rd-card">
+        <dl class="rd-kv mb-0">
+            <dt>状態</dt><dd><b>@RequestController.StatusName(r.Status)</b>@(r.HandledAt is DateTime h && r.Status != ClientRequest.StatusOpen ? $"（{h:M月d日} {r.HandledBy}）" : "")</dd>
+            @if (repair && r.JokasoMaster != null)
+            {
+                <dt>お客さん</dt><dd>No.@r.JokasoMaster.ManagementNo　@r.ClientName 様</dd>
+            }
+            else
+            {
+                <dt>名前</dt><dd>@r.ClientName 様@(r.JokasoMaster != null ? $"（台帳 No.{r.JokasoMaster.ManagementNo}）" : "")</dd>
+            }
+            <dt>住所</dt><dd>@r.Address</dd>
+            @if (tel != null)
+            {
+                <dt>電話番号</dt><dd><a href="tel:@tel">@r.Phone</a></dd>
+            }
+            @if (!repair)
+            {
+                <dt>浄化槽の機種</dt><dd>@(string.IsNullOrWhiteSpace(r.ModelText) ? "（分からない）" : r.ModelText)</dd>
+            }
+            @if (!string.IsNullOrWhiteSpace(r.Note))
+            {
+                <dt>@(repair ? "どんな具合か" : "ひとこと")</dt><dd>@r.Note</dd>
+            }
+            <dt>出した日</dt><dd>@r.RequestedAt.ToString("yyyy年M月d日 H:mm")　@r.RequestedBy</dd>
+            @if (!string.IsNullOrWhiteSpace(r.Reply))
+            {
+                <dt>会社から</dt><dd>@r.Reply</dd>
+            }
+        </dl>
+    </div>
+
+    @if (gmap != null)
+    {
+        <div class="rd-card">
+            @await Html.PartialAsync("_MapBox", "view")
+            <a class="btn btn-success w-100 mt-2 fw-bold" href="@gmap" target="_blank" rel="noopener">🗺 Googleマップで開く（道案内）</a>
+        </div>
+    }
+
+    @if (photoIds.Count > 0)
+    {
+        <div class="rd-card">
+            <div class="fw-bold mb-2">写真（@(photoIds.Count)枚。押すと、大きく開きます）</div>
+            <div class="rd-photos">
+                @foreach (var pid in photoIds)
+                {
+                    <a href="/Request/Photo/@pid" target="_blank"><img src="/Request/Photo/@pid" alt="依頼の写真" loading="lazy" /></a>
+                }
+            </div>
+        </div>
+    }
+
+    @if (isViewer)
+    {
+        @if (r.Status == ClientRequest.StatusOpen)
+        {
+            <div class="rd-acts">
+                <button type="button" class="btn btn-outline-danger" onclick="rqWithdraw()">この依頼を取り下げる</button>
+            </div>
+        }
+    }
+    else
+    {
+        <div class="rd-card">
+            <label class="fw-bold mb-1" for="rqReply">元請けへのひとこと（元請けの画面に出ます）</label>
+            <textarea id="rqReply" class="form-control" rows="2" maxlength="1000">@r.Reply</textarea>
+            <div class="rd-acts">
+                @if (!repair && r.JokasoMaster == null && r.Status != ClientRequest.StatusCancelled)
+                {
+                    <a class="btn btn-primary" href="/?fromRequest=@r.Id">📋 台帳に登録する</a>
+                }
+                @if (r.Status == ClientRequest.StatusOpen)
+                {
+                    <button type="button" class="btn btn-outline-primary" onclick="rqSet('Accepted')">受け付ける</button>
+                }
+                @if (r.Status == ClientRequest.StatusOpen || r.Status == ClientRequest.StatusAccepted)
+                {
+                    <button type="button" class="btn btn-outline-success" onclick="rqSet('Done')">完了にする</button>
+                    <button type="button" class="btn btn-outline-secondary" onclick="rqSet('Cancelled')">取り消す</button>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-outline-secondary" onclick="rqSet('Accepted')">対応中に戻す</button>
+                }
+                <button type="button" class="btn btn-outline-secondary" onclick="rqSet('@r.Status')">ひとことだけ保存</button>
+            </div>
+        </div>
+    }
+</div>
+
+@if (gmap != null)
+{
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+    @await Html.PartialAsync("_MapScript")
+    <script>jokasoMap('rqMap', { edit: false, lat: @r.Latitude!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), lng: @r.Longitude!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) });</script>
+}
+<script>
+    async function rqPost(url, data) {
+        const fd = new FormData();
+        Object.entries(data).forEach(([k, v]) => fd.append(k, v));
+        const res = await fetch(url, { method: 'POST', body: fd });
+        if (!res.ok) { alert((await res.text()) || ('できませんでした（' + res.status + '）')); return false; }
+        return true;
+    }
+    async function rqWithdraw() {
+        if (!confirm('この依頼を、取り下げますか？')) return;
+        if (await rqPost('/Request/Withdraw', { id: @r.Id })) location.href = '/Request';
+    }
+    async function rqSet(status) {
+        const names = { Accepted: '対応中', Done: '完了', Cancelled: '取り消し' };
+        if (status !== '@r.Status' && !confirm('「' + names[status] + '」にしますか？')) return;
+        const reply = document.getElementById('rqReply').value;
+        if (await rqPost('/Request/SetStatus', { id: @r.Id, status: status, reply: reply })) location.reload();
+    }
+</script>

@@ -1,0 +1,54 @@
+@* 地図の動き（Leaflet ＋ 国土地理院のタイル。鍵・申し込みは要らない）。
+   jokasoMap(要素のid, { edit: 印を付けられるか, lat, lng: はじめの印, onPick(lat, lng): 印を付けたとき }) *@
+<script>
+    function jokasoMap(id, opt) {
+        opt = opt || {};
+        const el = document.getElementById(id);
+        const box = el.closest('.dm-box');
+        const msg = box.querySelector('.dm-msg');
+        const attr = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>';
+        const layers = {
+            std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: attr }),
+            photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 18, attribution: attr })
+        };
+        const has = typeof opt.lat === 'number' && typeof opt.lng === 'number';
+        // はじめは、サンプル村のあたり
+        const map = L.map(el, { zoomControl: true }).setView(has ? [opt.lat, opt.lng] : [35.68, 139.76], has ? 16 : 12);
+        layers.std.addTo(map);
+        box.querySelectorAll('[data-layer]').forEach(b => b.addEventListener('click', function () {
+            box.querySelectorAll('[data-layer]').forEach(x => x.classList.toggle('on', x === b));
+            Object.values(layers).forEach(l => map.removeLayer(l));
+            layers[b.dataset.layer].addTo(map);
+        }));
+
+        const icon = L.divIcon({ className: 'dm-pin', html: '📍', iconSize: [34, 34], iconAnchor: [17, 32] });
+        let marker = null;
+        function put(lat, lng, center) {
+            if (!marker) {
+                marker = L.marker([lat, lng], { icon: icon, draggable: !!opt.edit }).addTo(map);
+                marker.on('dragend', function () { const p = marker.getLatLng(); picked(p.lat, p.lng); });
+            } else marker.setLatLng([lat, lng]);
+            if (center) map.setView([lat, lng], Math.max(map.getZoom(), 17));
+            picked(lat, lng);
+        }
+        function picked(lat, lng) {
+            if (opt.onPick) opt.onPick(lat, lng);
+            if (opt.edit && msg) msg.textContent = '✔ 印を付けました。ちがう所なら、地図を押し直すか、印を動かしてください。';
+        }
+        if (has) put(opt.lat, opt.lng, false);
+        if (opt.edit) {
+            // 遠くから押したときは、その場所まで寄る（家の位置を、確かめやすく）
+            map.on('click', e => put(e.latlng.lat, e.latlng.lng, map.getZoom() < 15));
+            const here = box.querySelector('.dm-here');
+            if (here) here.addEventListener('click', function () {
+                if (!navigator.geolocation) { msg.textContent = 'この端末では、いまの場所が分かりません。地図を押してください。'; return; }
+                msg.textContent = 'いまの場所を、調べています…';
+                navigator.geolocation.getCurrentPosition(
+                    p => put(p.coords.latitude, p.coords.longitude, true),
+                    () => { msg.textContent = 'いまの場所が分かりませんでした（位置情報が、オフかもしれません）。地図を押してください。'; },
+                    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+            });
+        }
+        return map;
+    }
+</script>

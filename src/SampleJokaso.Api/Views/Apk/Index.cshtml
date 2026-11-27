@@ -1,0 +1,41 @@
+@{
+    ViewData["Title"] = "アプリの配布";
+    bool exists = ViewBag.Exists;
+}
+
+<div class="container-fluid pb-5" style="max-width: 720px;">
+    <h2 class="fs-4 fw-bold mb-3">📱 Androidアプリの配布</h2>
+
+    @if (TempData["Ok"] != null) { <div class="alert alert-success py-2">@TempData["Ok"]</div> }
+    @if (TempData["Warn"] != null) { <div class="alert alert-warning py-2">@TempData["Warn"]</div> }
+    @if (TempData["Err"] != null) { <div class="alert alert-danger py-2">@TempData["Err"]</div> }
+
+    <div class="card mb-3"><div class="card-body">
+        @if (exists)
+        {
+            <div>いまのアプリ：<b>@ViewBag.SizeMb MB</b>（@ViewBag.Updated に更新）</div>
+            @if (ViewBag.VersionCode != null)
+            {
+                <div class="small text-muted">版の番号：@ViewBag.VersionCode（アプリは、これが自分より大きいと、「更新があります」と出します）</div>
+            }
+            else
+            {
+                <div class="small text-danger">版の番号が読み取れません。アプリの中の「更新があります」の知らせは、出ません。</div>
+            }
+            <a class="btn btn-outline-primary mt-2" href="~/downloads/sample-jokaso.apk">ダウンロード</a>
+        }
+        else
+        {
+            <div class="text-danger">まだ、アプリが置かれていません。下から、アップロードしてください。</div>
+        }
+    </div></div>
+
+    <form method="post" enctype="multipart/form-data" class="card"><div class="card-body">
+        @Html.AntiForgeryToken()
+        <label class="form-label fw-bold">新しいアプリ（.apk）をアップロード</label>
+        <input type="file" name="file" accept=".apk" class="form-control mb-2" required />
+        <button type="submit" class="btn btn-primary">アップロード</button>
+        <div class="text-muted small mt-2">ログインした人だけが、ダウンロードできます。アップロードできるのは、管理者だけです。</div>
+        <div class="text-muted small mt-1">アップロードすると、アプリを開いた人に、「更新があります。更新しますか？」と出ます（点検の月は、月が終わってから上げてください）。</div>
+    </div></form>
+</div>

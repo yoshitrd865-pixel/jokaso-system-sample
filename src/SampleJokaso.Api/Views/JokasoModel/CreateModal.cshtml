@@ -1,0 +1,581 @@
+﻿@model SampleJokaso.Api.Controllers.JokasoModelCreateViewModel
+@{
+    Layout = null;
+
+    // 点検項目プレビュー用のチップ群（name は pv_ 接頭辞 = 保存対象外。Save は Maker/ModelName/TreatmentType 等のみバインド）
+    string Chips(string name, int def, params (string v, string c)[] opts)
+    {
+        var sb = new System.Text.StringBuilder("<div class=\"chip-group\">");
+        for (int i = 0; i < opts.Length; i++)
+        {
+            var id = $"jm_{name}_{i}";
+            sb.Append($"<input type=\"radio\" class=\"btn-check\" name=\"pv_{name}\" id=\"{id}\" value=\"{opts[i].v}\"{(i == def ? " checked" : "")}>");
+            sb.Append($"<label for=\"{id}\" class=\"btn-{opts[i].c}\">{opts[i].v}</label>");
+        }
+        sb.Append("</div>");
+        return sb.ToString();
+    }
+    string Unit(string name, string unit, string val = "") =>
+        $"<div class=\"unit-input-wrap\"><input type=\"text\" class=\"cell-input\" name=\"pv_{name}\" value=\"{val}\" /><span class=\"unit-label\">{unit}</span></div>";
+
+    // 編集モード（EditTarget あり）の初期値
+    var edit = Model.EditTarget ?? Model.CopyFrom;   // 初期値の元（編集する型式、または、新規作成のもとにする型式）
+    bool isEdit = Model.EditTarget != null;
+    bool isCopy = Model.CopyFrom != null;
+    string initTreatment = edit?.TreatmentType ?? "接触ばっ気";
+    string initPattern = edit?.OtherBasePattern ?? Model.OtherBasePatternOptions.FirstOrDefault() ?? "";
+    string?[] initChambers = { edit?.Chamber1Name, edit?.Chamber2Name, edit?.Chamber3Name, edit?.Chamber4Name, edit?.Chamber5Name, edit?.Chamber6Name };
+    bool[] initEnabled = edit?.ChamberEnabledFlags ?? SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamberEnabled;
+    // BOD 値（新規は既定値 20 を初期表示）・循環移送量の使用有無（新規は使用する）
+    string initBod = edit?.EffectiveBodValue ?? SampleJokaso.Core.Entities.JokasoModelMaster.DefaultBodValue;
+    bool initRecirc = edit?.RecircEnabled ?? true;
+    bool initRawPump = edit?.RawPumpEnabled ?? true;
+    bool initOutPump = edit?.OutPumpEnabled ?? true;
+
+    // 行の使用／不使用チェックボックス（Chamber{n}Enabled）。チェックを外した行は入力画面・PDFで非表示になる。
+    string RowToggle(int n) =>
+        $"<input type=\"checkbox\" class=\"jm-row-toggle\" data-chamber=\"{n}\" name=\"Chamber{n}Enabled\" value=\"true\"{(initEnabled[n - 1] ? " checked" : "")} onchange=\"jmApplyRowToggles()\" title=\"{n}行目を報告書で使用する（チェックを外すと入力画面・PDFで非表示）\" />";
+
+    // 槽1〜4の名称セル（〔水質状況〕）。処理方式「その他」選択時のみ自由入力欄（Chamber{n}Name）に切り替わる。
+    string ChamberCell(int n, string defaultText, string contactDefault, string carrierDefault) =>
+        $"<td class=\"report-th-bg tt-label jm-chamber-cell\" data-chamber=\"{n}\" data-default-contact=\"{contactDefault}\" data-default-carrier=\"{carrierDefault}\" data-tt-contact=\"{contactDefault}\" data-tt-carrier=\"{carrierDefault}\" data-tt-other=\"{defaultText}\">" +
+        $"<div class=\"jm-cell-flex\">{RowToggle(n)}" +
+        $"<span class=\"tt-label-text\">{defaultText}</span>" +
+        $"<input type=\"text\" class=\"jm-chamber-input tt-hidden\" data-chamber=\"{n}\" name=\"Chamber{n}Name\" maxlength=\"30\" placeholder=\"{contactDefault}\" value=\"{System.Net.WebUtility.HtmlEncode(initChambers[n - 1] ?? "")}\" /></div></td>";
+
+    // 槽5・槽6（追加槽）の名称セル。処理方式に関係なく常に自由入力（未入力時は既定名「第5槽」等）。
+    string ExtraChamberCell(int n, string defaultName) =>
+        $"<td class=\"report-th-bg jm-chamber-cell-extra\" data-chamber=\"{n}\"><div class=\"jm-cell-flex\">{RowToggle(n)}" +
+        $"<input type=\"text\" class=\"jm-extra-input\" data-chamber=\"{n}\" name=\"Chamber{n}Name\" maxlength=\"30\" placeholder=\"{defaultName}\" value=\"{System.Net.WebUtility.HtmlEncode(initChambers[n - 1] ?? "")}\" /></div></td>";
+
+    // 槽名に「処理水槽」「沈殿槽」を含む槽3〜6のプレビュー行（沈殿汚泥・スカム返送）。表示切替は jmApplySedimentationRows()
+    string SedRow(int n) =>
+        $"<tr class=\"jm-sed-row\" data-row=\"{n}\" data-sed-chamber=\"{n}\"><th colspan=\"2\" class=\"report-th-bg jm-sed-label\"></th>" +
+        $"<td colspan=\"2\" class=\"text-start ps-1\"><div class=\"flex-controls\">" +
+        $"<div>沈殿汚泥: {Chips($"Sed{n}_Sludge", 0, ("無", "ok"), ("有", "ng"))}</div>" +
+        $"<div>スカム返送: {Chips($"Sed{n}_ScumReturn", 0, ("無", "ok"), ("有", "warn"))}</div></div></td></tr>";
+
+    // 槽名に「接触ばっ気」を含む槽3・槽4のプレビュー行（ろ材汚れ・移送水量・ばっ気状況・パイプ汚れ）。表示切替は jmApplySedimentationRows()
+    string AeroRow(int n) =>
+        $"<tr class=\"jm-aero-row\" data-row=\"{n}\" data-aero-chamber=\"{n}\"><th class=\"report-th-bg jm-aero-label\"></th>" +
+        $"<td colspan=\"3\" class=\"text-start ps-1\"><div class=\"flex-controls\">" +
+        $"<div>ろ材汚れ: {Chips($"Aero{n}_Filter", 0, ("良", "ok"), ("逆洗", "warn"))}</div>" +
+        $"<div>移送水量: {Chips($"Aero{n}_Transfer", 0, ("良", "ok"), ("調整", "warn"), ("停止", "ng"))}</div>" +
+        $"<div>ばっ気状況: {Chips($"Aero{n}_Status", 0, ("良", "ok"), ("詰り", "ng"), ("停止", "ng"))}</div>" +
+        $"<div>パイプ汚れ: {Chips($"Aero{n}_Meter", 0, ("良", "ok"), ("洗浄", "warn"))}</div></div></td></tr>";
+
+    // 槽5・槽6の〔水質状況〕入力欄（プレビュー用。pv_ 接頭辞 = 保存対象外）
+    string ExtraWaterCells(int n) =>
+        $"<td><input type=\"text\" class=\"cell-input\" name=\"pv_Ch{n}_Appearance\" value=\"無色\" /></td>" +
+        $"<td>{Chips($"Ch{n}_Odor", 0, ("無", "ok"), ("微", "warn"), ("有", "ng"))}</td>" +
+        $"<td>{Unit($"Ch{n}_Clarity", "cm")}</td><td>{Unit($"Ch{n}_Temp", "℃")}</td>" +
+        $"<td><input type=\"text\" class=\"cell-input\" name=\"pv_Ch{n}_pH\" /></td><td>{Unit($"Ch{n}_DO", "mg/l")}</td><td class=\"bg-light\">-</td>";
+}
+
+<style>
+    /* ===== 報告書レイアウト（Views/Inspection/ModalForm.cshtml と同じ見た目。#jokasoModelModal 配下に限定） ===== */
+    #jokasoModelModal .report-wrap, #jokasoModelModal .report-wrap * { box-sizing: border-box !important; }
+    #jokasoModelModal .report-wrap { width: 100%; min-width: 0; color: #000; font-size: 0.75rem; font-family: "Hiragino Kaku Gothic ProN", "Meiryo", -apple-system, sans-serif; }
+    #jokasoModelModal input[type="number"]::-webkit-outer-spin-button,
+    #jokasoModelModal input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; }
+    #jokasoModelModal input[type="number"] { -moz-appearance: textfield !important; }
+
+    #jokasoModelModal .report-table { width: 100% !important; max-width: 100% !important; min-width: 0 !important; margin-bottom: 0.4rem; border: 1.5px solid #000 !important; table-layout: fixed !important; border-collapse: collapse !important; background: #fff; }
+    #jokasoModelModal .water-quality-table, #jokasoModelModal .compact-report-table, #jokasoModelModal .summary-card,
+    #jokasoModelModal .compact-form-header, #jokasoModelModal .compact-form-action { width: 640px !important; max-width: 100% !important; }
+    #jokasoModelModal .report-table th, #jokasoModelModal .report-table td { border: 1px solid #000 !important; padding: 2px 1px !important; vertical-align: middle !important; text-align: center; white-space: nowrap; overflow: hidden; min-width: 0; font-size: 0.72rem !important; }
+    #jokasoModelModal .report-th-bg { background-color: #f2f2f2 !important; font-weight: bold; }
+    #jokasoModelModal .company-info { line-height: 1.45; font-size: 0.62rem; }
+    #jokasoModelModal .company-date { text-align: right; margin-bottom: 4px; }
+    #jokasoModelModal .company-name { font-size: 0.82rem; }
+
+    #jokasoModelModal .cell-input { border: none !important; background: transparent !important; text-align: center !important; width: 100% !important; min-width: 0 !important; font-size: 0.72rem !important; padding: 0 !important; margin: 0 !important; }
+    #jokasoModelModal .unit-input-wrap { display: flex !important; align-items: center !important; justify-content: center !important; width: 100% !important; padding: 0 2px !important; }
+    #jokasoModelModal .unit-input-wrap .cell-input { text-align: right !important; flex: 1 !important; }
+    #jokasoModelModal .unit-input-wrap .unit-label { font-size: 0.68rem !important; color: #333 !important; margin-left: 1px !important; white-space: nowrap !important; }
+    #jokasoModelModal .input-line { border: none !important; border-bottom: 1px solid #000 !important; border-radius: 0 !important; background: transparent !important; text-align: center !important; padding: 0 1px !important; font-size: 0.72rem !important; display: inline-block !important; }
+
+    #jokasoModelModal .chip-group { display: inline-flex; gap: 1px; vertical-align: middle; flex-wrap: nowrap !important; }
+    #jokasoModelModal .chip-group .btn-check { display: none; }
+    #jokasoModelModal .chip-group label { padding: 0 3px !important; font-size: 0.65rem !important; font-weight: bold; border: 1px solid #6c757d; border-radius: 2px; background: #fff; color: #333; cursor: pointer; line-height: 1.1; margin: 0 !important; }
+    #jokasoModelModal .chip-group .btn-check:checked + label.btn-ok { background: #198754; color: #fff; border-color: #198754; }
+    #jokasoModelModal .chip-group .btn-check:checked + label.btn-warn { background: #ffc107; color: #000; border-color: #ffc107; }
+    #jokasoModelModal .chip-group .btn-check:checked + label.btn-ng { background: #dc3545; color: #fff; border-color: #dc3545; }
+    #jokasoModelModal .chip-group .btn-check:checked + label.btn-info { background: #0d6efd; color: #fff; border-color: #0d6efd; }
+    #jokasoModelModal .flex-controls { display: flex !important; flex-wrap: wrap !important; gap: 2px 6px !important; align-items: center !important; justify-content: flex-start !important; font-size: 0.72rem !important; }
+    #jokasoModelModal .compact-report-table .flex-controls { width: 100%; justify-content: space-around !important; gap: 4px 12px !important; padding: 1px 4px; }
+    #jokasoModelModal .summary-card { border: 1.5px solid #000 !important; border-radius: 4px; padding: 4px 6px; background: #fff; margin-bottom: 0.4rem; }
+
+    /* ===== 型式マスター登録用の追加スタイル ===== */
+    #jokasoModelModal .jm-master-input { border: none !important; border-bottom: 1.5px solid #2563eb !important; background: #eff6ff !important; border-radius: 2px 2px 0 0 !important; font-size: 0.78rem !important; font-weight: 700; padding: 0 4px !important; display: inline-block; text-align: center; outline: none; }
+    #jokasoModelModal .jm-master-input:focus { background: #dbeafe !important; box-shadow: 0 0 0 2px rgba(37,99,235,0.2); }
+    #jokasoModelModal .jm-master-input:invalid { border-bottom-color: #ef4444 !important; }
+    #jokasoModelModal .jm-tt { cursor: pointer; margin-right: 8px; font-weight: 700; user-select: none; }
+    #jokasoModelModal .jm-tt input { display: none; }
+    #jokasoModelModal .jm-tt .mark::before { content: "☐"; }
+    #jokasoModelModal .jm-tt input:checked + .mark::before { content: "■"; }
+    #jokasoModelModal .jm-tt input:checked ~ .tt-text { color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; }
+    #jokasoModelModal .tt-hidden { display: none !important; }
+    #jokasoModelModal .jm-preview-note { font-size: 0.66rem; color: #64748b; margin: -2px 0 4px; }
+    #jokasoModelModal .jm-owner-ph { color: #94a3b8; font-weight: 700; }
+    #jokasoModelModal .jm-error { display: none; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 10px; font-size: 0.78rem; margin-bottom: 8px; white-space: pre-line; }
+    #jokasoModelModal .jm-edit-notice { background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; border-radius: 6px; padding: 6px 10px; font-size: 0.72rem; margin-bottom: 8px; line-height: 1.6; }
+    #jokasoModelModal .jm-summary { font-size: 0.74rem; color: #1e293b; }
+    #jokasoModelModal .jm-summary b { color: #1d4ed8; }
+    #jokasoModelModal .jm-name-preview { margin-top: 3px; padding: 2px 6px; background: #f0fdf4; border: 1px dashed #16a34a; border-radius: 3px; font-size: 0.7rem; color: #14532d; font-weight: 700; white-space: normal; }
+    #jokasoModelModal .jm-name-preview .jm-missing { color: #dc2626; }
+
+    /* 「その他」選択時のベース項目パターン行・槽名自由入力欄 */
+    #jokasoModelModal .jm-other-label { font-weight: 700; color: #b45309; margin-right: 4px; }
+    #jokasoModelModal .jm-tt-sub .mark { color: #b45309; }
+    #jokasoModelModal .jm-tt-sub input:checked ~ .tt-text { color: #b45309; }
+    #jokasoModelModal .jm-chamber-cell { padding: 1px 2px !important; }
+    #jokasoModelModal .jm-chamber-input {
+        width: 100% !important; border: none !important; border-bottom: 1.5px dashed #b45309 !important; background: #fffbeb !important;
+        font-size: 0.66rem !important; font-weight: bold; text-align: center; padding: 0 1px !important; outline: none;
+    }
+    #jokasoModelModal .jm-chamber-input:focus { background: #fef3c7 !important; }
+    #jokasoModelModal .jm-chamber-cell .tt-label-text.tt-hidden, #jokasoModelModal .jm-chamber-input.tt-hidden { display: none !important; }
+
+    /* 1〜6行目の使用／不使用トグル（チェックを外した行は薄く表示。入力画面・PDFでは非表示にして詰める） */
+    #jokasoModelModal .jm-cell-flex { display: flex; align-items: center; gap: 2px; min-width: 0; }
+    #jokasoModelModal .jm-cell-flex .tt-label-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    #jokasoModelModal .jm-cell-flex .jm-chamber-input, #jokasoModelModal .jm-cell-flex .jm-extra-input { flex: 1; min-width: 0; }
+    #jokasoModelModal .jm-row-toggle, #jokasoModelModal .jm-recirc-toggle { flex: 0 0 auto; width: 12px; height: 12px; margin: 0; cursor: pointer; accent-color: #2563eb; }
+    #jokasoModelModal .jm-extra-input {
+        width: 100% !important; border: none !important; border-bottom: 1.5px dashed #2563eb !important; background: #eff6ff !important;
+        font-size: 0.66rem !important; font-weight: bold; text-align: center; padding: 0 1px !important; outline: none;
+    }
+    #jokasoModelModal tr.jm-row-off > td, #jokasoModelModal tr.jm-row-off > th { opacity: 0.35; }
+    #jokasoModelModal tr.jm-row-off > th.jm-recirc-th { opacity: 1; text-decoration: line-through; color: #94a3b8; }
+    #jokasoModelModal tr.jm-row-off > .jm-chamber-cell, #jokasoModelModal tr.jm-row-off > .jm-chamber-cell-extra { opacity: 1; }
+    #jokasoModelModal tr.jm-row-off .tt-label-text, #jokasoModelModal tr.jm-row-off .jm-chamber-input, #jokasoModelModal tr.jm-row-off .jm-extra-input { opacity: 0.45; text-decoration: line-through; }
+    /* 「処理水槽／沈殿槽」を含む槽名の行：専用項目行に差し替え */
+    #jokasoModelModal tr.jm-sed-off, #jokasoModelModal tr.jm-sed-row:not(.jm-sed-active) { display: none !important; }
+    #jokasoModelModal tr.jm-aero-row:not(.jm-aero-active) { display: none !important; }
+    #jokasoModelModal tr.jm-layout-off { display: none !important; }
+    #jokasoModelModal .jm-kind-box { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 6px; padding: 6px 8px; margin: 6px 0 8px; }
+    #jokasoModelModal .jm-kind-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 12px; margin-top: 4px; }
+    #jokasoModelModal .jm-kind-item { display: flex; flex-direction: column; font-size: 0.72rem; }
+    #jokasoModelModal .jm-kind-select { font-size: 0.74rem; padding: 2px 4px; }
+    #jokasoModelModal .jm-kind-help { font-size: 0.62rem; color: #64748b; margin-top: 4px; line-height: 1.4; }
+    #jokasoModelModal .jm-row-note { font-size: 0.66rem; color: #1d4ed8; font-weight: 700; margin: 0 0 3px; }
+</style>
+
+<div class="report-wrap">
+    <form id="jokasoModelCreateForm" onsubmit="submitJokasoModelForm(event)" autocomplete="off" data-mode="@(isEdit ? "edit" : "create")">
+        <div id="jokasoModelError" class="jm-error"></div>
+        @if (isCopy)
+        {
+            <div class="jm-edit-notice" style="background:#ecfdf5; border-color:#10b981;">
+                📄 型式「<b>@Model.CopyFrom!.ShortName</b>」をもとに、<b>新しい型式</b>を作ります。<br />
+                ・メーカー・処理方式・槽・BOD・ポンプなどの設定を、引き継いでいます。<b>型式名を入れて</b>、必要なところだけ、直してください。<br />
+                ・もとの型式は、変わりません。
+            </div>
+        }
+        @if (isEdit)
+        {
+            <input type="hidden" name="Id" value="@edit!.Id" />
+            <div class="jm-edit-notice">
+                ✏️ 型式「<b>@edit.ShortName</b>」を編集しています。<br />
+                ・作成済みの報告書 <b>@Model.UsedRecordCount 件</b> は、編集前の内容のまま保持されます（PDF・入力画面とも変わりません）。<br />
+                ・この型式を使用中の設置浄化槽 <b>@Model.UsedJokasoCount 件</b> は、保存後に新しく記録する点検から新しい内容が適用されます。
+            </div>
+        }
+
+        <!-- ヘッダー部 -->
+        <div class="position-relative text-center mb-2 compact-form-header">
+            <span class="position-absolute start-0 top-0 text-muted small fw-bold" style="font-size: 0.7rem;">〔 設 置 者 用 〕</span>
+            <h2 class="h6 fw-bold d-inline-block border-bottom border-2 border-dark pb-1 mb-0">合併処理浄化槽維持管理報告書</h2>
+        </div>
+
+        <div class="row g-2 mb-2 align-items-end compact-form-header" style="font-size: 0.72rem;">
+            <div class="col-7">
+                <div class="fw-bold border-bottom border-dark pb-1 mb-1" style="font-size: 0.82rem;">
+                    <span class="jm-owner-ph">@(isEdit ? "（型式マスター編集）" : isCopy ? "（型式マスター 新規作成：コピー）" : "（新規展開用 型式マスター登録）")</span> 様
+                </div>
+                <div>
+                    <div class="d-flex align-items-center flex-wrap" style="gap: 2px;">
+                        <span>浄化槽名：</span>
+                        <input id="jmMaker" name="Maker" class="jm-master-input" list="jmMakerList" maxlength="50" required placeholder="メーカー名" value="@edit?.Maker" style="width: 110px;" />
+                        <datalist id="jmMakerList">
+                            @foreach (var maker in Model.MakerCandidates)
+                            {
+                                <option value="@maker"></option>
+                            }
+                        </datalist>
+                        <input id="jmModelName" name="ModelName" class="jm-master-input" maxlength="50" required placeholder="型式名（例: MCH）" value="@(isCopy ? "" : edit?.ModelName)" title="型式名のみを入力します（「-5型」などの人槽は不要。人槽は顧客ごとに設定します）" style="width: 110px;" />
+                        <span class="text-muted">-（人槽）型 （処理能力） m³/日 （人槽）人槽</span>
+                    </div>
+                    <!-- 報告書（PDF・点検入力画面）の「浄化槽名」欄に印字される内容のプレビュー（JokasoModelMaster.BuildJokasoName と同じ書式）。人槽は例として 5人槽で表示 -->
+                    <div class="jm-name-preview">📄 報告書印字（5人槽の顧客の例）：浄化槽名：<span id="jmNamePreview"></span></div>
+                    <div class="text-muted" style="font-size: 0.66rem;">※ 人槽・処理能力は型式ではなく顧客データ（管理簿の各顧客）の値を印字します。型式は人槽ごとに登録する必要はありません。</div>
+                    <div class="d-flex align-items-center flex-wrap mt-1">
+                        <span>処理方式：</span>
+                        <label class="jm-tt"><input type="radio" name="TreatmentType" value="接触ばっ気" @(initTreatment == "接触ばっ気" ? "checked" : "") onchange="jmApplyTreatmentType(this.value)"><span class="mark"></span> <span class="tt-text">接触ばっ気</span></label>
+                        <label class="jm-tt"><input type="radio" name="TreatmentType" value="担体流動" @(initTreatment == "担体流動" ? "checked" : "") onchange="jmApplyTreatmentType(this.value)"><span class="mark"></span> <span class="tt-text">担体流動生物ろ過</span></label>
+                        <label class="jm-tt"><input type="radio" name="TreatmentType" value="その他" @(initTreatment == "その他" ? "checked" : "") onchange="jmApplyTreatmentType(this.value)"><span class="mark"></span> <span class="tt-text">その他</span></label>
+                    </div>
+                    <!-- 「その他」選択時のみ表示：ベースとなる点検項目パターン -->
+                    <div id="jmOtherPatternRow" class="d-flex align-items-center flex-wrap mt-1 tt-hidden">
+                        <span class="jm-other-label">▶ ベース項目：</span>
+                        @for (int i = 0; i < Model.OtherBasePatternOptions.Count; i++)
+                        {
+                            var pat = Model.OtherBasePatternOptions[i];
+                            <label class="jm-tt jm-tt-sub">
+                                <input type="radio" name="OtherBasePattern" value="@pat" @(pat == initPattern ? "checked" : "") onchange="jmApplyOtherBasePattern(this.value)" />
+                                <span class="mark"></span> <span class="tt-text">@(pat)ベース</span>
+                            </label>
+                        }
+                    </div>
+                    <div class="d-flex align-items-center flex-wrap mt-1" style="gap: 2px;">
+                        <span>処理能力：BOD :</span>
+                        <input id="jmBodValue" name="BodValue" class="jm-master-input" maxlength="@SampleJokaso.Core.Entities.JokasoModelMaster.BodValueMaxLength" placeholder="20" value="@initBod" title="報告書の「処理能力：BOD : XX mg/ℓ」に印字する値（自由入力。空欄なら 20）" style="width: 60px;" oninput="document.getElementById('jmSummaryBod').textContent = this.value.trim() || '20'" />
+                        <span>mg/ℓ</span>
+                        <span class="text-muted" style="font-size: 0.66rem;">（空欄なら 20）</span>
+                    </div>
+                </div>
+            </div>
+            <div class="col-5 text-start company-info">
+                <div class="company-date">
+                    <input type="date" class="form-control form-control-sm d-inline-block w-auto border-dark fw-bold p-0 px-1" style="font-size: 0.72rem;" value="@DateTime.Now.ToString("yyyy-MM-dd")" disabled />
+                </div>
+                <div class="fw-bold company-name">サンプル環境 株式会社</div>
+                <div>〒000-0000 サンプル県サンプル郡サンプル村1-2-3</div>
+                <div>TEL 000-000-0000 FAX 000-000-0000</div>
+                <div>○○県知事登録(00)第000号</div>
+            </div>
+        </div>
+        <div class="jm-preview-note">※ 青色の欄と各行先頭のチェック（使用する行）が型式マスターとして保存されます。下の点検項目は処理方式ごとの報告書レイアウトのプレビュー（保存されません）。</div>
+
+        <!-- 〔1. 水質状況〕 -->
+        <div class="fw-bold mb-1" style="font-size: 0.72rem;">〔水質状況〕</div>
+        <div class="jm-row-note">☑ 使用する行（最大6行＋消毒槽）：チェックを外した行は、点検入力画面・PDFで非表示になり自動で詰めて表示されます。</div>
+        <table class="report-table water-quality-table">
+            <colgroup>
+                <col style="width: 20%;"><col style="width: 11.4%;"><col style="width: 11.4%;"><col style="width: 11.4%;">
+                <col style="width: 11.4%;"><col style="width: 11.4%;"><col style="width: 11.4%;"><col style="width: 11.6%;">
+            </colgroup>
+            <thead>
+                <tr class="report-th-bg">
+                    <th>槽 / 項目</th><th>外観</th><th>臭気</th><th>透視度</th><th>水温</th><th>pH</th><th>DO</th><th>残留塩素</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr data-row="1">
+                    @Html.Raw(ChamberCell(1, "嫌気濾床1室", "嫌気濾床1室", "嫌気濾床1室"))
+                    <td><input type="text" class="cell-input" name="pv_An1_Appearance" value="白濁色" /></td>
+                    <td>@Html.Raw(Chips("An1_Odor", 1, ("無", "ok"), ("微", "warn"), ("有", "ng")))</td>
+                    <td>@Html.Raw(Unit("An1_Clarity", "cm"))</td>
+                    <td>@Html.Raw(Unit("An1_Temp", "℃"))</td>
+                    <td><input type="text" class="cell-input" name="pv_An1_pH" /></td>
+                    <td>@Html.Raw(Unit("An1_DO", "mg/l"))</td>
+                    <td class="bg-light">-</td>
+                </tr>
+                <tr data-row="2">
+                    @Html.Raw(ChamberCell(2, "嫌気濾床2室", "嫌気濾床2室", "嫌気濾床2室"))
+                    <td><input type="text" class="cell-input" name="pv_An2_Appearance" value="白濁色" /></td>
+                    <td>@Html.Raw(Chips("An2_Odor", 1, ("無", "ok"), ("微", "warn"), ("有", "ng")))</td>
+                    <td>@Html.Raw(Unit("An2_Clarity", "cm"))</td>
+                    <td>@Html.Raw(Unit("An2_Temp", "℃"))</td>
+                    <td><input type="text" class="cell-input" name="pv_An2_pH" /></td>
+                    <td>@Html.Raw(Unit("An2_DO", "mg/l"))</td>
+                    <td class="bg-light">-</td>
+                </tr>
+                <tr data-row="3">
+                    <!-- 処理方式で切替: 接触ばっ気槽 ↔ 担体流動槽（その他選択時は自由入力） -->
+                    @Html.Raw(ChamberCell(3, "接触ばっ気槽", "接触ばっ気槽", "担体流動槽"))
+                    <td><input type="text" class="cell-input" name="pv_Aero_Appearance" value="無色" /></td>
+                    <td>@Html.Raw(Chips("Aero_Odor", 0, ("無", "ok"), ("微", "warn"), ("有", "ng")))</td>
+                    <td>@Html.Raw(Unit("Aero_Clarity", "cm"))</td>
+                    <td>@Html.Raw(Unit("Aero_Temp", "℃"))</td>
+                    <td><input type="text" class="cell-input" name="pv_Aero_pH" /></td>
+                    <td>@Html.Raw(Unit("Aero_DO", "mg/l"))</td>
+                    <td class="bg-light">-</td>
+                </tr>
+                <tr data-row="4">
+                    <!-- 処理方式で切替: 沈殿槽 ↔ 高速固液分離槽（その他選択時は自由入力） -->
+                    @Html.Raw(ChamberCell(4, "沈殿槽", "沈殿槽", "高速固液分離槽"))
+                    <td><input type="text" class="cell-input" name="pv_Sed_Appearance" value="無色" /></td>
+                    <td>@Html.Raw(Chips("Sed_Odor", 0, ("無", "ok"), ("微", "warn"), ("有", "ng")))</td>
+                    <td>@Html.Raw(Unit("Sed_Clarity", "cm"))</td>
+                    <td>@Html.Raw(Unit("Sed_Temp", "℃"))</td>
+                    <td><input type="text" class="cell-input" name="pv_Sed_pH" /></td>
+                    <td>@Html.Raw(Unit("Sed_DO", "mg/l"))</td>
+                    <td class="bg-light">-</td>
+                </tr>
+                <!-- 槽5・槽6（追加槽）：型式ごとに使用する場合のみチェック -->
+                <tr data-row="5">
+                    @Html.Raw(ExtraChamberCell(5, SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamber5))
+                    @Html.Raw(ExtraWaterCells(5))
+                </tr>
+                <tr data-row="6">
+                    @Html.Raw(ExtraChamberCell(6, SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamber6))
+                    @Html.Raw(ExtraWaterCells(6))
+                </tr>
+                <tr>
+                    <td class="report-th-bg">消毒槽</td>
+                    <td><input type="text" class="cell-input" name="pv_Dis_Appearance" value="無色" /></td>
+                    <td class="bg-light">-</td>
+                    <td>@Html.Raw(Unit("Dis_Clarity", "cm", "50"))</td>
+                    <td>@Html.Raw(Unit("Dis_Temp", "℃"))</td>
+                    <td class="bg-light">-</td>
+                    <td class="bg-light">-</td>
+                    <td>@Html.Raw(Unit("Dis_Cl", "mg/l", "0.1"))</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <!-- 槽ごとの〔各槽の点検〕の項目の種類（通常は「自動」。メーカー独自の槽など、名前で決まらないときに選ぶ） -->
+        <div class="jm-kind-box">
+            <div class="fw-bold" style="font-size: 0.72rem;">▼ 槽ごとの点検項目の種類 <span class="text-muted fw-normal">（通常は「自動」のまま。メーカー独自の槽など、名前で決まらないときに選びます）</span></div>
+            <div class="jm-kind-grid">
+                @for (int kn = 3; kn <= 6; kn++)
+                {
+                    var curKind = edit?.KindOf(kn);
+                    <label class="jm-kind-item">
+                        <span class="jm-kind-label">槽@(kn)：<b class="jm-kind-name" data-kind-chamber="@kn"></b></span>
+                        <select name="Chamber@(kn)Kind" class="jm-kind-select" data-chamber="@kn" onchange="jmApplySedimentationRows()">
+                            <option value="">自動（名前とベースで決める）</option>
+                            @foreach (var k in SampleJokaso.Core.Entities.ChamberKinds.AllowedFor(kn))
+                            {
+                                <option value="@k" selected="@(curKind == k)">@k</option>
+                            }
+                        </select>
+                    </label>
+                }
+            </div>
+            <div class="jm-kind-help">接触ばっ気＝ろ材汚れ・移送水量・ばっ気状況・パイプ汚れ／担体流動＝担体の流出・ばっ気状況・ろ材汚泥・移送水量・計量器・パイプ内部汚れ／沈殿＝沈殿汚泥・スカム返送／高速固液分離＝担体の流出・返送水量・水位の上昇・逆洗タイマー／汎用＝スカム・沈殿汚泥・清掃</div>
+        </div>
+
+        <!-- 〔2. 各槽の点検〕 -->
+        <div class="fw-bold mb-1" style="font-size: 0.72rem;">〔各槽の点検〕</div>
+        <table class="report-table compact-report-table">
+            <colgroup>
+                <col style="width: 16%;"><col style="width: 8%;"><col style="width: 48%;"><col style="width: 28%;">
+            </colgroup>
+            <tbody>
+                <!-- 型式登録モーダル用：カスタム槽名の場合は全4室を個別表示 -->
+                <tr class="jm-chamber-row-1" data-row="1">
+                    <th class="report-th-bg jm-mirror-label-1" data-mirror-chamber="1">嫌気濾床1室</th>
+                    <td class="report-th-bg">第1室</td>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <span>スカム:</span>@Html.Raw(Chips("An1_Scum", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                            <span>沈殿汚泥:</span>@Html.Raw(Chips("An1_Sludge", 1, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                        </div>
+                    </td>
+                    <td class="text-start ps-1"><div class="flex-controls"><span>清掃:</span>@Html.Raw(Chips("An1_Cleaning", 0, ("不要", "ok"), ("要", "warn"), ("実施", "info")))</div></td>
+                </tr>
+                <tr class="jm-chamber-row-2" data-row="2">
+                    <th class="report-th-bg jm-mirror-label-2" data-mirror-chamber="2">嫌気濾床2室</th>
+                    <td class="report-th-bg">第2室</td>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <span>スカム:</span>@Html.Raw(Chips("An2_Scum", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                            <span>沈殿汚泥:</span>@Html.Raw(Chips("An2_Sludge", 1, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                        </div>
+                    </td>
+                    <td class="text-start ps-1"><div class="flex-controls"><span>清掃:</span>@Html.Raw(Chips("An2_Cleaning", 0, ("不要", "ok"), ("要", "warn"), ("実施", "info")))</div></td>
+                </tr>
+
+                <!-- 統合表示用（rowspan使用）：デフォルト槽名の場合にJavaScriptで表示切替 -->
+                <tr class="jm-chamber-row-12 tt-hidden" data-row="1">
+                    <th rowspan="2" class="report-th-bg jm-mirror-label-12" id="jmMirrorChamber12">嫌気濾床槽</th>
+                    <td class="report-th-bg">第1室</td>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <span>スカム:</span>@Html.Raw(Chips("An1_Scum", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                            <span>沈殿汚泥:</span>@Html.Raw(Chips("An1_Sludge", 1, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                        </div>
+                    </td>
+                    <td class="text-start ps-1"><div class="flex-controls"><span>清掃:</span>@Html.Raw(Chips("An1_Cleaning", 0, ("不要", "ok"), ("要", "warn"), ("実施", "info")))</div></td>
+                </tr>
+                <tr class="jm-chamber-row-12 tt-hidden" data-row="2">
+                    <td class="report-th-bg">第2室</td>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <span>スカム:</span>@Html.Raw(Chips("An2_Scum", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                            <span>沈殿汚泥:</span>@Html.Raw(Chips("An2_Sludge", 1, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                        </div>
+                    </td>
+                    <td class="text-start ps-1"><div class="flex-controls"><span>清掃:</span>@Html.Raw(Chips("An2_Cleaning", 0, ("不要", "ok"), ("要", "warn"), ("実施", "info")))</div></td>
+                </tr>
+
+                <!-- ▼ 接触ばっ気 用（PDF: ContactAeration レイアウト） -->
+                <tr class="tt-row tt-row-contact" data-row="3" data-sed-target="3">
+                    <th class="report-th-bg tt-label jm-mirror-label" data-mirror-chamber="3" data-tt-contact="接触ばっ気槽" data-tt-carrier="接触ばっ気槽" data-tt-other="生物反応槽">接触ばっ気槽</th>
+                    <td colspan="3" class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>ろ材汚れ: @Html.Raw(Chips("Aero_Filter", 0, ("良", "ok"), ("逆洗", "warn")))</div>
+                            <div>移送水量: @Html.Raw(Chips("Aero_Transfer", 0, ("良", "ok"), ("調整", "warn"), ("停止", "ng"))) (<input type="text" name="pv_Aero_TransferRate" class="input-line" style="width: 25px !important;" placeholder="l/min" /> l/min)</div>
+                            <div>ばっ気状況: @Html.Raw(Chips("Aero_Status", 0, ("良", "ok"), ("詰り", "ng"), ("停止", "ng")))</div>
+                            <div>パイプ汚れ: @Html.Raw(Chips("Aero_Meter", 0, ("良", "ok"), ("洗浄", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+                @Html.Raw(SedRow(3))
+                <tr class="tt-row tt-row-contact" data-row="4" data-sed-target="4">
+                    <th class="report-th-bg jm-mirror-label" data-mirror-chamber="4">沈殿槽</th>
+                    <td colspan="3" class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>沈殿汚泥: @Html.Raw(Chips("Sed_Sludge", 0, ("無", "ok"), ("有", "ng")))</div>
+                            <div>スカム返送: @Html.Raw(Chips("Sed_Return", 0, ("無", "ok"), ("有", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+
+                <!-- ▼ 担体流動 用（PDF: Mcb レイアウト） -->
+                <tr class="tt-row tt-row-carrier tt-hidden" data-row="3" data-sed-target="3">
+                    <th class="report-th-bg jm-mirror-label" data-mirror-chamber="3">担体流動槽</th>
+                    <td colspan="3" class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>担体の流出: @Html.Raw(Chips("Mcb_Outflow", 0, ("無", "ok"), ("有", "ng")))</div>
+                            <div>ばっ気状況: @Html.Raw(Chips("Mcb_Status", 0, ("良", "ok"), ("詰り", "ng"), ("停止", "ng")))</div>
+                            <div>ろ材汚泥: @Html.Raw(Chips("Mcb_Filter", 0, ("良", "ok"), ("逆洗", "warn")))</div>
+                            <div>移送水量: @Html.Raw(Chips("Mcb_Transfer", 0, ("良", "ok"), ("調整", "warn"), ("停止", "ng"))) (<input type="text" name="pv_Mcb_TransferRate" class="input-line" style="width: 25px !important;" placeholder="l/min" /> l/min)</div>
+                            <div>計量器・パイプ内部汚れ: @Html.Raw(Chips("Mcb_Meter", 0, ("良", "ok"), ("洗浄", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="tt-row tt-row-carrier tt-hidden" data-row="4" data-sed-target="4">
+                    <th class="report-th-bg jm-mirror-label" data-mirror-chamber="4">高速固液分離槽</th>
+                    <td colspan="3" class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>担体の流出: @Html.Raw(Chips("Sep_Outflow", 0, ("無", "ok"), ("有", "ng")))</div>
+                            <div>返送水量: @Html.Raw(Chips("Sep_Return", 0, ("良", "ok"), ("調整", "warn")))</div>
+                            <div>水位の上昇: @Html.Raw(Chips("Sep_Level", 0, ("無", "ok"), ("有", "ng")))</div>
+                            <div>逆洗タイマー: 1日/(<input type="text" name="pv_Sep_BwCount" class="input-line" style="width: 18px !important;" />)回 (<input type="text" name="pv_Sep_BwMin" class="input-line" style="width: 18px !important;" />)分</div>
+                        </div>
+                    </td>
+                </tr>
+                @Html.Raw(SedRow(4))
+                @Html.Raw(AeroRow(4))
+
+                <!-- ▼ 槽5・槽6（追加槽）：汎用項目（スカム・沈殿汚泥・清掃） -->
+                <tr data-row="5" data-sed-target="5">
+                    <th colspan="2" class="report-th-bg jm-extra-label" data-mirror-chamber="5">@SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamber5</th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <span>スカム:</span>@Html.Raw(Chips("Ch5_Scum", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                            <span>沈殿汚泥:</span>@Html.Raw(Chips("Ch5_Sludge", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                        </div>
+                    </td>
+                    <td class="text-start ps-1"><div class="flex-controls"><span>清掃:</span>@Html.Raw(Chips("Ch5_Cleaning", 0, ("不要", "ok"), ("要", "warn"), ("実施", "info")))</div></td>
+                </tr>
+                @Html.Raw(SedRow(5))
+                <tr data-row="6" data-sed-target="6">
+                    <th colspan="2" class="report-th-bg jm-extra-label" data-mirror-chamber="6">@SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamber6</th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <span>スカム:</span>@Html.Raw(Chips("Ch6_Scum", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                            <span>沈殿汚泥:</span>@Html.Raw(Chips("Ch6_Sludge", 0, ("無", "ok"), ("少", "warn"), ("多", "ng")))
+                        </div>
+                    </td>
+                    <td class="text-start ps-1"><div class="flex-controls"><span>清掃:</span>@Html.Raw(Chips("Ch6_Cleaning", 0, ("不要", "ok"), ("要", "warn"), ("実施", "info")))</div></td>
+                </tr>
+                @Html.Raw(SedRow(6))
+                <tr>
+                    <th class="report-th-bg">消毒槽</th>
+                    <td colspan="3" class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>薬剤補給: @Html.Raw(Chips("Dis_Chemical", 0, ("有", "ok"), ("補給", "warn")))</div>
+                            <div>堆積汚泥: @Html.Raw(Chips("Dis_Sludge", 0, ("無", "ok"), ("有", "ng")))</div>
+                            <div>放流管の状況: @Html.Raw(Chips("Dis_Pipe", 0, ("良", "ok"), ("水位高い", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+
+        <!-- 〔3. 装置の点検〕 -->
+        <div class="fw-bold mb-1" style="font-size: 0.72rem;">〔装置の点検〕</div>
+        <table class="report-table compact-report-table">
+            <colgroup><col style="width: 16%;"><col style="width: 84%;"></colgroup>
+            <tbody>
+                <tr>
+                    <th class="report-th-bg">ブロワー</th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>エレメント: @Html.Raw(Chips("Blower_Element", 0, ("良", "ok"), ("清掃", "warn"), ("交換", "ng")))</div>
+                            <div>補修部品(@Html.Raw(Chips("Blower_PartsName", 0, SampleJokaso.Core.Entities.InspectionInputViewModel.BlowerPartsOptions.Select(o => (o, "info")).Append(("その他", "info")).ToArray()))): @Html.Raw(Chips("Blower_Parts", 0, ("良", "ok"), ("不良", "ng"), ("交換", "warn")))</div>
+                            <div>オイル補給: @Html.Raw(Chips("Blower_Oil", 0, ("良", "ok"), ("補給", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="@(initRecirc ? "" : "jm-row-off")">
+                    <th class="report-th-bg jm-recirc-th">
+                        <label class="jm-cell-flex" style="justify-content: center; cursor: pointer;" title="循環移送量を報告書で使用する（チェックを外すと入力画面で非表示、PDF はハイフン表示）">
+                            <input type="checkbox" id="jmRecircEnabled" class="jm-recirc-toggle" name="RecircEnabled" value="true" @(initRecirc ? "checked" : "") onchange="this.closest('tr').classList.toggle('jm-row-off', !this.checked); document.getElementById('jmSummaryRecirc').textContent = this.checked ? '使用する' : '使用しない'" />
+                            <span>循環移送量</span>
+                        </label>
+                    </th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>移送水量: @Html.Raw(Chips("Recirc_Transfer", 0, ("良", "ok"), ("調整", "warn"), ("停止", "ng"))) (<input type="text" name="pv_Recirc_TransferRate" class="input-line" style="width: 25px !important;" placeholder="l/min" /> l/min)</div>
+                            <div>パイプ汚れ: @Html.Raw(Chips("Recirc_Meter", 0, ("良", "ok"), ("洗浄", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="@(initRawPump ? "" : "jm-row-off")">
+                    <th class="report-th-bg jm-recirc-th">
+                        <label class="jm-cell-flex" style="justify-content: center; cursor: pointer;" title="原水ポンプを報告書で使用する（チェックを外すと入力画面で非表示、PDF はハイフン表示）">
+                            <input type="checkbox" class="jm-recirc-toggle" name="RawPumpEnabled" value="true" @(initRawPump ? "checked" : "") onchange="this.closest('tr').classList.toggle('jm-row-off', !this.checked)" />
+                            <span>原水ポンプ</span>
+                        </label>
+                    </th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>運転状況: @Html.Raw(Chips("Pump_RawStatus", -1, ("良", "ok"), ("不良", "ng")))</div>
+                            <div>フロートスイッチ: @Html.Raw(Chips("Pump_RawFloat", -1, ("良", "ok"), ("調整", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="@(initOutPump ? "" : "jm-row-off")">
+                    <th class="report-th-bg jm-recirc-th">
+                        <label class="jm-cell-flex" style="justify-content: center; cursor: pointer;" title="放流ポンプを報告書で使用する（チェックを外すと入力画面で非表示、PDF はハイフン表示）">
+                            <input type="checkbox" class="jm-recirc-toggle" name="OutPumpEnabled" value="true" @(initOutPump ? "checked" : "") onchange="this.closest('tr').classList.toggle('jm-row-off', !this.checked)" />
+                            <span>放流ポンプ</span>
+                        </label>
+                    </th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>運転状況: @Html.Raw(Chips("Pump_OutStatus", -1, ("良", "ok"), ("不良", "ng")))</div>
+                            <div>フロートスイッチ: @Html.Raw(Chips("Pump_OutFloat", -1, ("良", "ok"), ("調整", "warn")))</div>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+
+        <!-- 〔4. 登録内容の確認〕（総合判定欄の位置） -->
+        <div class="fw-bold mb-1" style="font-size: 0.72rem;">〔登録内容の確認〕</div>
+        <div class="summary-card">
+            <div class="jm-summary">
+                型式マスターとして保存する内容：
+                <b id="jmSummaryMaker">（メーカー名）</b>
+                <b id="jmSummaryModel">（型式名）</b>
+                ／ 処理方式：<b id="jmSummaryTreatment">接触ばっ気</b>
+                ／ 使用する行：<b id="jmSummaryRows">4</b>行 ＋ 消毒槽
+                ／ BOD：<b id="jmSummaryBod">@initBod</b>mg/ℓ
+                ／ 循環移送量：<b id="jmSummaryRecirc">@(initRecirc ? "使用する" : "使用しない")</b>
+            </div>
+            <div class="text-muted mt-1" style="font-size: 0.66rem;">
+                ※ この型式で登録した現場の報告書は、上記レイアウト（<span id="jmSummaryLayout">接触ばっ気槽 / 沈殿槽</span>）で出力されます。
+            </div>
+        </div>
+
+        <!-- 保存ボタンエリア -->
+        <div class="d-flex gap-2 compact-form-action mt-2">
+            <button type="button" onclick="closeJokasoModelModal()" class="btn btn-outline-secondary py-1 fw-bold" style="font-size: 0.8rem; width: 30%;">キャンセル</button>
+            <button type="submit" id="jokasoModelSaveBtn" class="btn btn-primary py-1 fw-bold shadow-sm" style="font-size: 0.85rem; width: 70%; background-color: #059669; border-color: #059669;">
+                @(isEdit ? "💾 この内容で型式を更新" : "💾 この内容で型式マスターに保存")
+            </button>
+        </div>
+    </form>
+</div>
+<!--
+    処理方式の切替（槽ラベル・点検行の表示切替）および入力値のサマリー反映は、
+    innerHTML 経由で挿入される PartialView 内の <script> は実行されないため、
+    親ページ Views/Ledger/Index.cshtml の jmApplyTreatmentType() / jmInitCreateModal() で行う。
+-->

@@ -1,0 +1,85 @@
+@using SampleJokaso.Core.Entities
+@using SampleJokaso.Api.Controllers
+@model List<RequestController.ListItem>
+@{
+    bool isViewer = (bool)ViewBag.IsViewer;
+    string show = ViewBag.Show as string ?? "";
+    ViewData["Title"] = isViewer ? "依頼" : "元請けからの依頼";
+    string Badge(string s) => s switch
+    {
+        ClientRequest.StatusAccepted => "bg-primary",
+        ClientRequest.StatusDone => "bg-success",
+        ClientRequest.StatusCancelled => "bg-secondary",
+        _ => "bg-warning text-dark",
+    };
+}
+<style>
+    .rq-new { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
+    .rq-new a { display: block; padding: 16px 8px; border-radius: 14px; text-decoration: none; font-weight: 700; font-size: 1.05rem; text-align: center; }
+    .rq-new .n1 { background: #2563eb; color: #fff; }
+    .rq-new .n2 { background: #fff; color: #b45309; border: 2px solid #f59e0b; }
+    .rq-new small { display: block; font-weight: 400; font-size: .85rem; margin-top: 4px; opacity: .85; }
+    .rq-item { display: block; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; color: inherit; text-decoration: none; }
+    .rq-item:hover { border-color: #93c5fd; }
+    .rq-top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+    .rq-kind { font-size: .85rem; font-weight: 700; color: #475569; }
+    .rq-kind.repair { color: #b45309; }
+    .rq-name { font-weight: 700; font-size: 1.05rem; }
+    .rq-sub { color: #64748b; font-size: .9rem; margin-top: 2px; }
+    .rq-reply { margin-top: 6px; font-size: .9rem; background: #f0f9ff; border-radius: 8px; padding: 6px 10px; color: #0c4a6e; }
+    .rq-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .rq-tabs a { padding: 6px 14px; border-radius: 999px; border: 1px solid #cbd5e1; text-decoration: none; color: #334155; background: #fff; font-size: .95rem; }
+    .rq-tabs a.on { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+</style>
+
+<div style="max-width: 760px; margin: 0 auto;">
+    <h2 class="fs-4 fw-bold mb-3">@(isViewer ? "📝 依頼" : "📨 元請けからの依頼")</h2>
+
+    @if (TempData["Message"] is string msg)
+    {
+        <div class="alert alert-success py-2">@msg</div>
+    }
+
+    @if (isViewer)
+    {
+        <div class="rq-new">
+            <a class="n1" href="/Request/New?kind=New">＋ 新規の申し込み<small>新しい浄化槽の点検</small></a>
+            <a class="n2" href="/Request/New?kind=Repair">🔧 修理の依頼<small>台帳にあるお客さん</small></a>
+        </div>
+        <h3 class="fs-6 fw-bold text-secondary">出した依頼</h3>
+    }
+    else
+    {
+        <div class="rq-tabs">
+            @foreach (var (key, label) in new[] { ("todo", "受付待ち・対応中"), ("open", "受付待ち"), ("doing", "対応中"), ("done", "完了・取り消し"), ("all", "すべて") })
+            {
+                <a class="@(show == key ? "on" : "")" href="/Request?show=@key">@label</a>
+            }
+        </div>
+    }
+
+    @if (Model.Count == 0)
+    {
+        <p class="text-secondary">@(isViewer ? "まだ、依頼はありません。" : "この中には、依頼はありません。")</p>
+    }
+    @foreach (var it in Model)
+    {
+        var r = it.Request;
+        <a class="rq-item" href="/Request/@r.Id">
+            <div class="rq-top">
+                <span class="badge @Badge(r.Status)">@RequestController.StatusName(r.Status)</span>
+                <span class="rq-kind @(r.Kind == ClientRequest.KindRepair ? "repair" : "")">@RequestController.KindName(r.Kind)</span>
+                @if (it.ManagementNo is int no && no > 0)
+                {
+                    <span class="rq-kind">No.@no</span>
+                }
+                <span class="rq-name">@r.ClientName 様</span>
+            </div>
+            <div class="rq-sub">@r.Address　／　@r.RequestedAt.ToString("M月d日 H:mm")　@r.RequestedBy@(it.PhotoCount > 0 ? $"　📷{it.PhotoCount}" : "")</div>
+            @if (!string.IsNullOrEmpty(r.Reply))
+            {
+                <div class="rq-reply">会社から：@r.Reply</div>
+            }
+        </a>
+    }
+</div>

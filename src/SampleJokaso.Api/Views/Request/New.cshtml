@@ -1,0 +1,172 @@
+@using SampleJokaso.Core.Entities
+@using SampleJokaso.Api.Controllers
+@{
+    string kind = (string)ViewBag.Kind;
+    bool repair = kind == ClientRequest.KindRepair;
+    ViewData["Title"] = repair ? "修理の依頼" : "新規の申し込み";
+    var customers = ViewBag.Customers as List<RequestController.CustomerOption> ?? new();
+}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+@await Html.PartialAsync("_MapStyle")
+<style>
+    .rq-form { max-width: 760px; margin: 0 auto; }
+    .rq-form label.h { display: block; font-weight: 700; margin: 16px 0 6px; }
+    .rq-form .req::after { content: "必須"; margin-left: 8px; font-size: .75rem; font-weight: 700; color: #fff; background: #dc2626; border-radius: 6px; padding: 1px 6px; vertical-align: 2px; }
+    .rq-form .opt::after { content: "あれば"; margin-left: 8px; font-size: .75rem; font-weight: 700; color: #475569; background: #e2e8f0; border-radius: 6px; padding: 1px 6px; vertical-align: 2px; }
+    .rq-photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .rq-photos .ph { position: relative; width: 96px; height: 96px; border-radius: 10px; overflow: hidden; border: 1px solid #cbd5e1; }
+    .rq-photos .ph img { width: 100%; height: 100%; object-fit: cover; }
+    .rq-photos .ph button { position: absolute; top: 2px; right: 2px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(15, 23, 42, .7); color: #fff; font-size: 16px; line-height: 30px; padding: 0; }
+    .rq-cust-list { max-height: 260px; overflow-y: auto; border: 1px solid #cbd5e1; border-radius: 10px; margin-top: 6px; background: #fff; }
+    .rq-cust-list button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid #f1f5f9; background: #fff; padding: 10px 12px; font-size: 1rem; }
+    .rq-cust-list button.on { background: #dbeafe; font-weight: 700; }
+    .rq-send { margin-top: 22px; display: flex; gap: 10px; }
+    .rq-send .btn { flex: 1; padding: 14px; font-weight: 700; }
+    .rq-err { white-space: pre-line; }
+</style>
+
+<div class="rq-form">
+    <h2 class="fs-4 fw-bold mb-1">@(repair ? "🔧 修理の依頼" : "＋ 新規の申し込み")</h2>
+    <a href="/Request" class="text-secondary">← 依頼の一覧に戻る</a>
+
+    <form id="rqForm" novalidate>
+        <input type="hidden" name="kind" value="@kind" />
+        @if (repair)
+        {
+            <label class="h req" for="rqSearch">お客さん</label>
+            <input type="search" id="rqSearch" class="form-control" placeholder="No.・名前・地区で探す" autocomplete="off" />
+            <input type="hidden" name="jokasoMasterId" id="rqCustomer" />
+            <div class="rq-cust-list" id="rqCustList">
+                @foreach (var c in customers)
+                {
+                    <button type="button" data-id="@c.Id" data-key="@($"{c.ManagementNo} {c.Area} {c.Address} {c.ClientName}")">No.@c.ManagementNo　@c.Area @c.Address　@c.ClientName 様</button>
+                }
+            </div>
+
+            <label class="h req" for="rqNote">どんな具合か</label>
+            <textarea name="note" id="rqNote" class="form-control" rows="4" maxlength="1000" placeholder="例：ブロワーの音が大きい。においがする。"></textarea>
+
+            <label class="h opt" for="rqPhone">連絡先（電話番号）</label>
+            <input type="tel" name="phone" id="rqPhone" class="form-control" maxlength="40" inputmode="tel" autocomplete="off" />
+        }
+        else
+        {
+            <label class="h req" for="rqName">名前</label>
+            <input type="text" name="clientName" id="rqName" class="form-control" maxlength="100" placeholder="例：見本 太郎（「様」は要りません）" autocomplete="off" />
+
+            <label class="h req" for="rqAddress">住所</label>
+            <input type="text" name="address" id="rqAddress" class="form-control" maxlength="200" placeholder="例：サンプル村 ○○ 1234番地" autocomplete="off" />
+
+            <label class="h opt" for="rqPhone">電話番号</label>
+            <input type="tel" name="phone" id="rqPhone" class="form-control" maxlength="40" inputmode="tel" autocomplete="off" />
+
+            <label class="h req">場所（地図を押して、印を付けてください）</label>
+            @await Html.PartialAsync("_MapBox", "edit")
+            <input type="hidden" name="latitude" id="rqLat" />
+            <input type="hidden" name="longitude" id="rqLng" />
+
+            <label class="h opt" for="rqModel">浄化槽の機種</label>
+            <input type="text" name="modelText" id="rqModel" class="form-control" maxlength="100" placeholder="分からなければ、空けておいてください" autocomplete="off" />
+
+            <label class="h opt" for="rqNote">ひとこと（目印など）</label>
+            <textarea name="note" id="rqNote" class="form-control" rows="3" maxlength="1000" placeholder="例：青い屋根。坂の下の、2軒目。"></textarea>
+        }
+
+        <label class="h opt">写真（外観など）</label>
+        <label class="btn btn-outline-primary">📷 写真を足す<input type="file" id="rqFile" accept="image/*" multiple hidden /></label>
+        <div class="rq-photos" id="rqPhotos"></div>
+
+        <div id="rqError" class="alert alert-danger rq-err mt-3" style="display:none;"></div>
+        <div class="rq-send">
+            <a href="/Request" class="btn btn-outline-secondary">やめる</a>
+            <button type="submit" id="rqSend" class="btn btn-primary">送る</button>
+        </div>
+    </form>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+@await Html.PartialAsync("_MapScript")
+<script>
+    (function () {
+        const MAX = @RequestController.MaxPhotos;
+        const photos = [];   // { blob, url }
+        const box = document.getElementById('rqPhotos');
+        const err = document.getElementById('rqError');
+
+        // 地図（新規だけ）：押した所に印。「いまの場所」でも付けられる
+        if (document.getElementById('rqMap')) {
+            jokasoMap('rqMap', { edit: true, onPick: function (lat, lng) {
+                document.getElementById('rqLat').value = lat.toFixed(6);
+                document.getElementById('rqLng').value = lng.toFixed(6);
+            } });
+        }
+
+        // お客さんを選ぶ（修理だけ）
+        const list = document.getElementById('rqCustList');
+        if (list) {
+            document.getElementById('rqSearch').addEventListener('input', function () {
+                const q = this.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+                list.querySelectorAll('button').forEach(b => {
+                    const k = b.dataset.key.toLowerCase();
+                    b.style.display = q.every(w => k.includes(w)) ? '' : 'none';
+                });
+            });
+            list.addEventListener('click', function (e) {
+                const b = e.target.closest('button'); if (!b) return;
+                list.querySelectorAll('button.on').forEach(x => x.classList.remove('on'));
+                b.classList.add('on');
+                document.getElementById('rqCustomer').value = b.dataset.id;
+            });
+        }
+
+        // 写真：スマホで撮った大きな写真を、送る前に小さくする（長い辺 1600）
+        async function shrink(file) {
+            const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+            const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
+            const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+            return await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.8));
+        }
+        function render() {
+            box.innerHTML = '';
+            photos.forEach((p, i) => {
+                const d = document.createElement('div'); d.className = 'ph';
+                d.innerHTML = '<img alt=""><button type="button" aria-label="この写真を外す">✕</button>';
+                d.querySelector('img').src = p.url;
+                d.querySelector('button').onclick = () => { URL.revokeObjectURL(p.url); photos.splice(i, 1); render(); };
+                box.appendChild(d);
+            });
+        }
+        document.getElementById('rqFile').addEventListener('change', async function () {
+            for (const f of Array.from(this.files)) {
+                if (photos.length >= MAX) { alert('写真は、' + MAX + '枚までです。'); break; }
+                try { const blob = await shrink(f); photos.push({ blob, url: URL.createObjectURL(blob) }); }
+                catch (e) { alert('この写真は、読み込めませんでした。'); }
+            }
+            this.value = '';
+            render();
+        });
+
+        document.getElementById('rqForm').addEventListener('submit', async function (e) {
+            e.preventDefault();
+            err.style.display = 'none';
+            if (!confirm('この内容で、会社に送りますか？')) return;
+            const fd = new FormData(this);
+            photos.forEach((p, i) => fd.append('photos', p.blob, 'photo' + (i + 1) + '.jpg'));
+            const btn = document.getElementById('rqSend');
+            btn.disabled = true; btn.textContent = '送っています…';
+            try {
+                const res = await fetch('/Request/Create', { method: 'POST', body: fd });
+                if (!res.ok) throw new Error((await res.text()) || ('送れませんでした（' + res.status + '）'));
+                const r = await res.json();
+                location.href = '/Request/' + r.id + '?sent=1';
+            } catch (ex) {
+                err.textContent = ex.message.includes('Failed to fetch') ? '送れませんでした。電波のよい所で、もう一度、押してください。' : ex.message;
+                err.style.display = '';
+                err.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                btn.disabled = false; btn.textContent = '送る';
+            }
+        });
+    })();
+</script>

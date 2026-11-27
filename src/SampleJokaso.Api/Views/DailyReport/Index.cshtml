@@ -1,0 +1,109 @@
+@model SampleJokaso.Api.Controllers.DailyReportController.DailyReportViewModel
+@{
+    ViewData["Title"] = "日報";
+    var m = Model;
+    string who = m.Inspector.Length > 0 ? m.Inspector : "全員";
+}
+
+<style>
+    @@media print {
+        header, .no-print { display: none !important; }
+        body { background: #fff !important; }
+        .dr-wrap { max-width: none !important; padding: 0 !important; }
+    }
+</style>
+
+<div class="container-fluid pb-5 dr-wrap" style="max-width: 920px;">
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <h2 class="fs-4 fw-bold mb-0">📝 日報</h2>
+        <form method="get" class="d-flex flex-wrap gap-2 align-items-center ms-auto no-print">
+            <label class="d-flex align-items-center gap-1 text-nowrap">日付
+                <input type="date" name="date" value="@m.Date.ToString("yyyy-MM-dd")" class="form-control" onchange="this.form.submit()" />
+            </label>
+            @if (m.IsAdmin)
+            {
+                <label class="d-flex align-items-center gap-1 text-nowrap">担当者
+                    <select name="inspector" class="form-select" onchange="this.form.submit()">
+                        <option value="" selected="@(m.Inspector.Length == 0)">全員</option>
+                        @foreach (var name in m.InspectorNames)
+                        {
+                            <option value="@name" selected="@(name == m.Inspector)">@name</option>
+                        }
+                    </select>
+                </label>
+            }
+            <button type="button" class="btn btn-outline-primary" onclick="window.print()">🖨 印刷</button>
+        </form>
+    </div>
+
+    <div class="text-muted mb-2">@m.Date.ToString("yyyy年M月d日") ／ 担当者：<b>@who</b></div>
+
+    @if (m.Total == 0)
+    {
+        <div class="alert alert-warning py-2">@m.Date.ToString("yyyy年M月d日") の @who の点検記録はありません。</div>
+    }
+    else
+    {
+        <div class="fs-5 my-2">
+            合計 <b>@m.Total</b> 件
+            @if (m.IsAdmin && !string.IsNullOrEmpty(m.Span) && m.Span != "－")
+            {
+                <span class="text-muted fs-6">（@m.Span）</span>
+            }
+        </div>
+
+        <h3 class="fs-6 fw-bold mt-3">地区別</h3>
+        <table class="table table-bordered table-sm bg-white">
+            <thead class="table-light">
+                <tr><th>地区</th><th class="text-end" style="width:110px;">件数</th>@if (m.IsAdmin) {<th style="width:150px;">時間帯</th>}</tr>
+            </thead>
+            <tbody>
+                @foreach (var a in m.Areas)
+                {
+                    <tr><td>@a.Area</td><td class="text-end">@a.Count 件</td>@if (m.IsAdmin) {<td>@a.Span</td>}</tr>
+                }
+            </tbody>
+        </table>
+
+        @if (!m.IsAdmin && m.Visits.Count > 0)
+        {
+            <h3 class="fs-6 fw-bold mt-3">回ったところ（時間順）</h3>
+            <ol class="bg-white border rounded py-2 ps-5 pe-3">
+                @foreach (var n in m.Visits)
+                {
+                    <li>@n</li>
+                }
+            </ol>
+        }
+
+        @if (m.IsAdmin && m.Inspectors.Count > 0)
+        {
+            <h3 class="fs-6 fw-bold mt-3">担当者別</h3>
+            <table class="table table-bordered table-sm bg-white">
+                <thead class="table-light"><tr><th>担当者</th><th class="text-end" style="width:110px;">件数</th><th style="width:150px;">時間帯</th></tr></thead>
+                <tbody>
+                    @foreach (var i in m.Inspectors)
+                    {
+                        <tr><td>@i.Name</td><td class="text-end">@i.Count 件</td><td>@i.Span</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        @if (m.IsAdmin)
+        {
+            <h3 class="fs-6 fw-bold mt-3">点検一覧（時刻順）</h3>
+            <div class="table-responsive">
+                <table class="table table-bordered table-sm bg-white" style="font-size:.92rem;">
+                    <thead class="table-light"><tr><th>開始</th><th>完了</th><th>担当</th><th>地区</th><th>番地</th><th>お客様</th><th>判定</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in m.Details)
+                        {
+                            <tr><td>@r.Start</td><td>@r.End</td><td>@r.Inspector</td><td>@r.Area</td><td>@r.Address</td><td>@r.Client</td><td>@r.Status</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+</div>

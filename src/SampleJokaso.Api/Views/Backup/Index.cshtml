@@ -1,0 +1,186 @@
+﻿@using SampleJokaso.Api.Services
+@{
+    ViewData["Title"] = "バックアップ";
+    var backups = (List<BackupService.BackupFile>)ViewBag.Backups;
+    var usage = (BackupService.Usage)ViewBag.Usage;
+    string? lastError = ViewBag.LastError as string;
+    DateTime? lastDownloadUtc = ViewBag.LastDownloadUtc as DateTime?;
+    int fiscalYear = (int)ViewBag.FiscalYear;
+
+    var last = backups.FirstOrDefault();
+    var age = last == null ? (TimeSpan?)null : DateTime.UtcNow - last.CreatedUtc;
+    bool healthy = last != null && age < TimeSpan.FromHours(30) && lastError == null;
+
+    string Ago(TimeSpan t) => t.TotalMinutes < 60 ? $"{(int)t.TotalMinutes}分前" : t.TotalHours < 48 ? $"{(int)t.TotalHours}時間前" : $"{(int)t.TotalDays}日前";
+    string Mb(long b) => b < 1024 * 1024 ? $"{b / 1024.0:0}KB" : $"{b / 1024.0 / 1024.0:0.0}MB";
+
+    // 事務所のPCに保存してからの日数（30日を超えたら、お知らせ）
+    var dlAge = lastDownloadUtc.HasValue ? DateTime.UtcNow - lastDownloadUtc.Value : (TimeSpan?)null;
+    bool dlStale = dlAge == null || dlAge > TimeSpan.FromDays(30);
+    double diskGb = 1.0;
+    double usedPct = Math.Min(100, usage.TotalBytes / 1024.0 / 1024.0 / 1024.0 / diskGb * 100);
+}
+
+<div class="container pb-5" style="max-width: 900px;">
+    <h2 class="fs-4 fw-bold mb-3">💾 バックアップ</h2>
+
+    @if (TempData["Message"] is string msg) { <div class="alert alert-success">@msg</div> }
+    @if (TempData["Error"] is string err) { <div class="alert alert-danger">@err</div> }
+
+    <!-- 状況 -->
+    <div class="p-4 rounded shadow-sm mb-3 text-white" style="background:@(healthy ? "#16a34a" : "#d97706");">
+        @if (healthy)
+        {
+            <div class="fs-3 fw-bold">✅ バックアップは、正常です</div>
+            <div class="fs-6">最後のバックアップ：@last!.CreatedJst.ToString("M月d日 H:mm")（@Ago(age!.Value)）　／　毎日 午前3時に、自動で取っています</div>
+        }
+        else if (last == null)
+        {
+            <div class="fs-3 fw-bold">⚠️ まだ、バックアップがありません</div>
+            <div class="fs-6">下の「いますぐバックアップ」を押してください。以降は、毎日 午前3時に、自動で取ります。</div>
+        }
+        else
+        {
+            <div class="fs-3 fw-bold">⚠️ バックアップが、古くなっています</div>
+            <div class="fs-6">最後のバックアップ：@last.CreatedJst.ToString("M月d日 H:mm")（@Ago(age!.Value)）@(lastError != null ? "　／　エラー：" + lastError : "")</div>
+        }
+    </div>
+
+    <div class="row g-3 mb-3">
+        <div class="col-12 col-md-6">
+            <div class="bg-white rounded shadow-sm p-3 h-100">
+                <div class="fw-bold mb-2">🛟 いますぐバックアップ</div>
+                <div class="small text-muted mb-2">データベースのコピーを、サーバーに残します（直近@(BackupService.KeepCount)日分）。大きな作業の前に、押しておくと安心です。</div>
+                <form method="post" action="/Backup/Run"><button class="btn btn-primary">いますぐバックアップ</button></form>
+            </div>
+        </div>
+        <div class="col-12 col-md-6">
+            <div class="bg-white rounded shadow-sm p-3 h-100 @(dlStale ? "border border-warning border-2" : "")">
+                <div class="fw-bold mb-2">📦 年度まるごと（事務所のPCに保存）</div>
+                <div class="small text-muted mb-2">
+                    管理表（Excel・PDF）、報告書PDFの全件、ブロワー故障リスト、工事写真帳（写真の元データも）、復旧用のデータベースを、1つのZIPにします。
+                </div>
+                <form method="post" action="/Backup/Everything" class="d-flex flex-column gap-2" autocomplete="off">
+                    @Html.AntiForgeryToken()
+                    <select name="year" class="form-select" style="max-width: 190px;">
+                        @for (int y = fiscalYear + 1; y >= fiscalYear - 3; y--)
+                        {
+                            <option value="@y" selected="@(y == fiscalYear)">令和@(y - 2018)年度</option>
+                        }
+                    </select>
+                    <input type="password" name="password" class="form-control" placeholder="ZIPのパスワード（12文字以上）" minlength="12" required autocomplete="new-password" />
+                    <input type="password" name="password2" class="form-control" placeholder="もう一度、同じパスワード" minlength="12" required autocomplete="new-password" />
+                    <button class="btn btn-success align-self-start">🔒 パスワード付きでダウンロード</button>
+                    <div class="small text-muted">パスワードを<b>忘れると、開けません</b>。パスワード管理アプリなどに控えてください。開くには、<b>7-Zip（無料）</b>などが要ります（Windows標準では、開けないことがあります）。</div>
+                </form>
+                <div class="small mt-2 @(dlStale ? "text-warning fw-bold" : "text-muted")">
+                    @if (dlAge == null) { <text>⚠️ まだ、保存したことがありません。月に1回、保存しておくと安心です。</text> }
+                    else if (dlStale) { <text>⚠️ 最後に保存してから @((int)dlAge.Value.TotalDays)日 たっています。そろそろ、保存しましょう。</text> }
+                    else { <text>最後に保存した日：@BackupService.Jst(lastDownloadUtc!.Value).ToString("M月d日")（@((int)dlAge.Value.TotalDays)日前）</text> }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 外部保存（R2） -->
+    @{
+        bool offsiteOn = ViewBag.OffsiteConfigured is true;
+        var off = (OffsiteBackupService.Status)ViewBag.Offsite;
+        var offAge = off.LastSuccessUtc.HasValue ? DateTime.UtcNow - off.LastSuccessUtc.Value : (TimeSpan?)null;
+        bool offHealthy = offsiteOn && off.LastError == null && offAge != null && offAge < TimeSpan.FromHours(30);
+    }
+    <div class="bg-white rounded shadow-sm p-3 mb-3 @(offsiteOn && !offHealthy ? "border border-warning border-2" : "")">
+        <div class="fw-bold mb-2">☁️ サーバーの外への保存（Cloudflare R2）</div>
+        @if (!offsiteOn)
+        {
+            <div class="small text-muted">
+                まだ設定されていません。設定すると、毎日のバックアップのあとで、<b>データベースのコピーと、写真を、自動でサーバーの外に送ります</b>
+                （サーバーのディスクが壊れても、元に戻せます）。Render の環境変数に、<code>R2_ACCOUNT_ID</code>・<code>R2_ACCESS_KEY_ID</code>・<code>R2_SECRET_ACCESS_KEY</code>・<code>R2_BUCKET</code> を入れてください。
+            </div>
+        }
+        else
+        {
+            @if (offHealthy)
+            {
+                <div class="text-success fw-bold">✅ 外にも保存できています</div>
+                <div class="small text-muted">
+                    最後に送った日時：@BackupService.Jst(off.LastSuccessUtc!.Value).ToString("M月d日 H:mm")（保存先：@ViewBag.OffsiteBucket）／　外にあるデータベースのコピー：@(off.DbCount)個　／　写真：@(off.PhotosTotal)枚
+                </div>
+            }
+            else
+            {
+                <div class="text-warning fw-bold">⚠️ 外への保存が、うまくいっていません</div>
+                <div class="small text-muted">
+                    @if (off.LastSuccessUtc.HasValue) { <text>最後に成功した日時：@BackupService.Jst(off.LastSuccessUtc.Value).ToString("M月d日 H:mm")　</text> }
+                    @if (off.LastError != null) { <text>エラー：@off.LastError</text> }
+                    else { <text>まだ、送っていません。「いますぐ送る」を押してください。</text> }
+                </div>
+            }
+            <form method="post" action="/Backup/Offsite" class="mt-2"><button class="btn btn-sm btn-outline-primary">いますぐ外に送る</button></form>
+        }
+    </div>
+
+    <!-- 使用量 -->
+    <div class="bg-white rounded shadow-sm p-3 mb-3">
+        <div class="fw-bold mb-2">📊 サーバーのディスク（1GB）の使用状況</div>
+        <div class="progress mb-2" style="height: 18px;">
+            <div class="progress-bar @(usedPct > 80 ? "bg-danger" : usedPct > 60 ? "bg-warning" : "bg-success")" style="width:@usedPct.ToString("0")%;">@usedPct.ToString("0")%</div>
+        </div>
+        <div class="small text-muted">
+            使用中 @Mb(usage.TotalBytes)　（データベース @Mb(usage.DbBytes)　／　写真 @usage.PhotoCount 枚 @Mb(usage.PhotoBytes)　／　バックアップ @Mb(usage.BackupBytes)）
+            @if (usedPct > 80) { <div class="text-danger fw-bold">⚠️ ディスクが、残りわずかです。開発担当者に、ご連絡ください。</div> }
+        </div>
+    </div>
+
+    <!-- 一覧 -->
+    <div class="bg-white rounded shadow-sm p-3">
+        <div class="fw-bold mb-2">🗂 サーバーに残っているバックアップ（データベース）</div>
+        @if (backups.Count == 0)
+        {
+            <div class="text-muted small">まだありません。</div>
+        }
+        else
+        {
+            <div>
+                @foreach (var b in backups)
+                {
+                    <div class="d-flex flex-wrap align-items-center gap-2 border-bottom py-2">
+                        <div class="me-auto">
+                            <div class="fw-bold">@b.CreatedJst.ToString("yyyy/M/d (ddd) H:mm")@if (b.Name.Contains("復元前")) { <span class="badge bg-warning text-dark ms-1">復元前に取った分</span> }</div>
+                            <div class="small text-muted">@Mb(b.Bytes)</div>
+                        </div>
+                        @if (User.IsInRole("Administrator"))   @* 事務員には、データベースのダウンロードと、復元を出さない *@
+                        {
+                        <div class="d-flex flex-wrap gap-1">
+                            <a class="btn btn-sm btn-outline-secondary" href="/Backup/Download?name=@b.Name">ダウンロード</a>
+                            <form method="post" action="/Backup/Restore" class="d-inline" onsubmit="return confirmRestore(this, '@b.CreatedJst.ToString("M月d日 H:mm")');">
+                                <input type="hidden" name="name" value="@b.Name" />
+                                <input type="hidden" name="confirm" value="" />
+                                <button type="submit" class="btn btn-sm btn-outline-danger">この状態に戻す</button>
+                            </form>
+                        </div>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="small text-muted mt-2">
+                「この状態に戻す」を押すと、点検・顧客・案件などのデータが、そのバックアップを取った時点の状態に戻ります。
+                戻す前に、いまの状態を「復元前」のバックアップとして、自動で残します。ログインのアカウントと、変更履歴は、いまのままです。
+                アプリで送信済みの点検のうち、そのバックアップより後の分は、消えることがあります。
+            </div>
+        }
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        // 復元は、押し間違いが怖いので、「復元」と入力させて、確かめる
+        function confirmRestore(form, when) {
+            const msg = when + ' のバックアップに戻します。\n\n・その時点より後に入力した点検・案件などは、消えます。\n・戻す前に、いまの状態を、自動でバックアップします。\n\n続けるなら、「復元」と入力してください。';
+            const t = prompt(msg);
+            if (t === null) return false;
+            form.querySelector('input[name="confirm"]').value = t.trim();
+            return true;
+        }
+    </script>
+}

@@ -1,0 +1,67 @@
+@{
+    ViewData["Title"] = "テストデータの消去";
+    int customers = (int)ViewBag.Customers, records = (int)ViewBag.Records, cases = (int)ViewBag.Cases, photos = (int)ViewBag.Photos,
+        audits = (int)ViewBag.Audits, otherUsers = (int)ViewBag.OtherUsers, models = (int)ViewBag.Models;
+}
+
+<div class="container pb-5" style="max-width: 760px;">
+    <h2 class="fs-4 fw-bold mb-3">🧹 テストデータの消去</h2>
+
+    @if (TempData["Message"] is string msg) { <div class="alert alert-success">@msg</div> }
+    @if (TempData["Error"] is string err) { <div class="alert alert-danger">@err</div> }
+
+    <div class="alert alert-warning">
+        <b>本番のデータを入れる前に、1回だけ使う画面です。</b><br>
+        消す前に、<b>自動でバックアップ</b>を取ります（取れなければ、何も消しません）。ただし、<b>ブロワーの写真のファイルは、バックアップに入らない</b>ので、消すと、元に戻せません。<br>
+        <b>型式マスター（@models 件）と、いま、ログインしているアカウントは、消えません。</b>
+    </div>
+
+    <form method="post" action="/Cleanup/Run" class="p-3 rounded shadow-sm border bg-white" onsubmit="return confirm('本当に消しますか？（バックアップは、自動で取ります）');">
+        @Html.AntiForgeryToken()
+        <div class="fw-bold mb-2">消すものを、選んでください</div>
+
+        <label class="d-flex align-items-start gap-2 mb-2">
+            <input type="checkbox" name="customers" value="true" class="mt-1" id="cbCustomers" onchange="syncBlower()">
+            <span><b>お客さん（管理簿）と点検記録</b>：お客さん <b>@customers</b> 軒、点検記録 <b>@records</b> 件<br>
+            <span class="text-muted small">管理簿が、空になります。本番は、Excelの取り込みで、入れ直します。ブロワー修理の案件と、元請けからの依頼（@(ViewBag.Requests) 件）も、一緒に消えます。</span></span>
+        </label>
+        <label class="d-flex align-items-start gap-2 mb-2">
+            <input type="checkbox" name="blower" value="true" class="mt-1" id="cbBlower">
+            <span><b>ブロワー修理の案件と写真</b>：案件 <b>@cases</b> 件、写真 <b>@photos</b> 枚<br>
+            <span class="text-muted small">写真のファイルも、消えます。</span></span>
+        </label>
+        <label class="d-flex align-items-start gap-2 mb-2">
+            <input type="checkbox" name="audit" value="true" class="mt-1">
+            <span><b>変更履歴（ログイン履歴を含む）</b>：<b>@audits</b> 件<br>
+            <span class="text-muted small">「誰がいつ何をしたか」の記録です。消去したことだけは、新しく、記録されます。</span></span>
+        </label>
+        <label class="d-flex align-items-start gap-2 mb-3">
+            <input type="checkbox" name="accounts" value="true" class="mt-1">
+            <span><b>アカウント（自分以外）</b>：<b>@otherUsers</b> 件<br>
+            <span class="text-muted small">テスト用に作った、作業員・元請けなどのアカウントです。あなたのアカウントは、残ります。</span></span>
+        </label>
+
+        <div class="mb-2">
+            <label class="fw-bold">確認：「消去」と入力してください</label>
+            <input type="text" name="confirm" class="form-control" style="max-width: 200px;" autocomplete="off" placeholder="消去">
+        </div>
+        <button type="submit" class="btn btn-danger">🧹 選んだものを、消す</button>
+        <a href="/Backup" class="btn btn-outline-secondary ms-2">💾 バックアップの画面へ</a>
+    </form>
+
+    <div class="mt-3 small text-muted">
+        <b>消したあとに、やること</b>
+        <ol class="mb-0">
+            <li>管理簿の「📥 Excelインポート」で、本番のデータを入れる（村は 1〜213、別荘は 10001番台）。</li>
+            <li><b>アプリを入れている端末で、「設定」→「ローカルデータを初期化して取得し直す」</b>を押す（端末に、テストデータが、残っているため）。</li>
+        </ol>
+    </div>
+</div>
+
+<script>
+    // お客さんを消すときは、ブロワー修理の案件も、一緒に消える（チェックを入れて、外せなくする）
+    function syncBlower() {
+        var c = document.getElementById('cbCustomers'), b = document.getElementById('cbBlower');
+        if (c.checked) { b.checked = true; b.onclick = function () { return false; }; } else { b.onclick = null; }
+    }
+</script>

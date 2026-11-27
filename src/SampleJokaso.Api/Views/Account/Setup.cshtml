@@ -1,0 +1,47 @@
+@{
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>初回設定 - 浄化槽 点検管理（サンプル）</title>
+    <style>
+        body { margin: 0; font-family: "Noto Sans JP", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif; background: #eef2f7; color: #1e293b; }
+        .wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+        .card { width: 100%; max-width: 420px; background: #fff; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.08); padding: 28px 24px; }
+        h1 { font-size: 1.25rem; margin: 0 0 4px; }
+        .logo { display: block; height: 52px; width: auto; margin: 0 auto 14px; }
+        .sub { color: #64748b; font-size: .95rem; margin: 0 0 18px; line-height: 1.6; }
+        label { display: block; font-weight: 700; margin: 14px 0 6px; }
+        input[type=text], input[type=password] { width: 100%; box-sizing: border-box; font-size: 1.2rem; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; }
+        .hint { color: #64748b; font-size: .85rem; margin-top: 4px; }
+        button { width: 100%; margin-top: 22px; padding: 14px; font-size: 1.2rem; font-weight: 700; color: #fff; background: #2563eb; border: 0; border-radius: 10px; cursor: pointer; }
+        .err { margin-top: 14px; padding: 10px 12px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <form class="card" method="post" asp-controller="Account" asp-action="Setup" autocomplete="off">
+        <img class="logo" src="~/images/logo-d.png" alt="" />
+        <h1>初回設定：管理者アカウントの作成</h1>
+        <p class="sub">最初の管理者（社長など）のアカウントを作ります。<br />作成後は、この管理者が担当者のアカウントを追加できます。</p>
+
+        @if (ViewBag.Error is string err)
+        {
+            <div class="err">@err</div>
+        }
+
+        <label for="username">ID（ログインに使います）</label>
+        <input id="username" name="username" type="text" value="@ViewBag.Username" autocapitalize="none" autofocus />
+        <label for="displayName">表示名（担当者名と同じにします。例：山田）</label>
+        <input id="displayName" name="displayName" type="text" value="@ViewBag.DisplayName" />
+        <label for="password">パスワード（6文字以上）</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" />
+        <p class="hint">このページは、アカウントが1件もないときだけ表示されます。</p>
+        <button type="submit">管理者を作成してログイン</button>
+    </form>
+</div>
+</body>
+</html>

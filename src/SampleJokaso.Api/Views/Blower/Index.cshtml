@@ -1,0 +1,534 @@
+﻿@using SampleJokaso.Core.Entities
+@using System.Text.Json
+@model List<BlowerCase>
+@{
+    ViewData["Title"] = "ブロワー故障";
+    var masters = (System.Collections.IEnumerable)ViewBag.Masters;
+    var photoCounts = (Dictionary<int, int>)ViewBag.PhotoCounts;
+    string Iso(DateTime? d) => d.HasValue ? d.Value.ToString("yyyy-MM-dd") : "";
+}
+
+<div class="container-fluid pb-5" style="max-width: 1200px;">
+
+    <!-- 見出しと、いちばん上のボタン -->
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <h2 class="fs-4 fw-bold mb-0">🔧 ブロワー故障</h2>
+        <a class="btn btn-outline-secondary" href="/">← 管理簿に戻る</a>
+        <span class="ms-auto d-flex gap-2">
+            <div class="dropdown">
+                <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">⋯ その他</button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><button type="button" class="dropdown-item edit-only" data-bs-toggle="modal" data-bs-target="#addModal">＋ 点検以外で見つかった故障を、追加する</button></li>
+                </ul>
+            </div>
+        </span>
+    </div>
+
+    @if (TempData["Message"] is string msg)
+    {
+        <div class="alert alert-success py-2">@msg</div>
+    }
+    @if (TempData["Error"] is string err)
+    {
+        <div class="alert alert-danger py-2">@err</div>
+    }
+    @if (Model.Count == 0)
+    {
+        <div class="bg-white rounded shadow-sm p-4 text-muted mb-4">案件はありません。点検で「ブロワ不良」が付くと、ここに、案件が自動で追加されます。</div>
+    }
+
+    <!-- 手書きの「ブロワ修理リスト」のイメージ：「令和◯年◯月分」ごとに、No.1、No.2… 受付順。完了しても、残る -->
+    @foreach (var month in Model.GroupBy(c => new DateTime(c.ReportedDate.Year, c.ReportedDate.Month, 1)).OrderByDescending(g => g.Key))
+    {
+        <h3 class="fs-5 fw-bold mt-4 mb-2">令和@(month.Key.Year - 2018)年@(month.Key.Month)月分　<span class="small text-muted fw-normal">@month.Count()件</span></h3>
+        <div class="row row-cols-1 row-cols-lg-2 g-3 mb-3">
+            @{ int no = 0; }
+            @foreach (var c in month.OrderBy(x => x.ReportedDate).ThenBy(x => x.Id))
+            {
+                no++;
+                var where = c.JokasoMaster == null ? "" : $"{c.JokasoMaster.Area} {c.JokasoMaster.Address}";
+                var who = c.JokasoMaster?.ClientName ?? "";
+                var state = JsonSerializer.Serialize(new
+                {
+                    id = c.Id,
+                    no,
+                    who,
+                    where,
+                    place = $"{where} {who} 様",
+                    inspector = c.JokasoMaster?.AssignedInspector,
+                    stage = c.Stage,
+                    requiresApproval = c.RequiresApproval,
+                    resolution = c.Resolution,
+                    parts = c.PartsStatus,
+                    partsWaiting = c.PartsWaiting,
+                    reported = Iso(c.ReportedDate),
+                    resolutionBy = c.ResolutionBy,
+                    resolutionDate = Iso(c.ResolutionDate),
+                    repaired = Iso(c.RepairedDate),
+                    repairedBy = c.RepairedBy,
+                    installed = Iso(c.InstalledDate),
+                    installedBy = c.InstalledBy,
+                    billed = Iso(c.BilledDate),
+                    billedBy = c.BilledBy,
+                    amount = c.AmountYen,
+                    approvalRequested = Iso(c.ApprovalRequestedDate),
+                    approved = Iso(c.ApprovedDate),
+                    approvedBy = c.ApprovedBy,
+                    lastBy = c.LastActionBy,
+                    memo = c.Memo,
+                    model = c.BlowerModel,
+                    cancelled = c.IsCancelled,
+                    photos = photoCounts.TryGetValue(c.Id, out var pcount) ? pcount : 0,
+                });
+                <div class="col blower-case" data-id="@c.Id">
+                    <div class="blower-card bg-white rounded shadow-sm p-3 h-100" id="card_@c.Id" data-state="@state"></div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+<!-- 点検以外で見つかった故障を追加 -->
+<div class="modal fade" id="addModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form method="post" action="/Blower/Create" class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">＋ 点検以外で見つかった故障を追加</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button></div>
+            <div class="modal-body">
+                <label class="form-label">現場</label>
+                <select name="jokasoId" class="form-select form-select-lg mb-3" required>
+                    <option value="">選んでください</option>
+                    @foreach (dynamic m in masters)
+                    {
+                        <option value="@m.Id">@m.Label</option>
+                    }
+                </select>
+                <label class="form-label">ブロワー機種（空欄なら、顧客データの登録）</label>
+                <input name="blowerModel" class="form-control form-control-lg" />
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">やめる</button><button class="btn btn-primary btn-lg">追加する</button></div>
+        </form>
+    </div>
+</div>
+
+<!-- 写真帳の画面（写真を撮る・見る・並べ替える・ダウンロード） -->
+<div class="modal fade" id="blowerModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title mb-0" id="bm_place"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <a id="bm_book_x" class="btn btn-outline-success" href="#">📷 写真帳 Excel</a>
+                    <a id="bm_book_p" class="btn btn-outline-primary" href="#">📷 写真帳 PDF</a>
+                </div>
+                <div class="step-card">
+                    <div class="photo-block" style="margin-top:0;padding-top:0;border-top:0;">
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                            <span class="fw-bold">📷 修理の写真</span>
+                            <label class="btn btn-primary mb-0">📷 撮る<input type="file" accept="image/*" capture="environment" hidden onchange="blowerAddPhotos(this, 'Repair')" /></label>
+                            <label class="btn btn-outline-primary mb-0">🖼 写真を選ぶ<input type="file" accept="image/*" multiple hidden onchange="blowerAddPhotos(this, 'Repair')" /></label>
+                        </div>
+                        <div id="be_photos_Repair" class="d-flex flex-wrap gap-2"></div>
+                        <div id="be_photo_msg_Repair" class="small"></div>
+                    </div>
+                    <div class="photo-block">
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                            <span class="fw-bold">📷 取付の写真</span>
+                            <label class="btn btn-primary mb-0">📷 撮る<input type="file" accept="image/*" capture="environment" hidden onchange="blowerAddPhotos(this, 'Install')" /></label>
+                            <label class="btn btn-outline-primary mb-0">🖼 写真を選ぶ<input type="file" accept="image/*" multiple hidden onchange="blowerAddPhotos(this, 'Install')" /></label>
+                        </div>
+                        <div id="be_photos_Install" class="d-flex flex-wrap gap-2"></div>
+                        <div id="be_photo_msg_Install" class="small"></div>
+                    </div>
+                </div>
+                <div class="small text-muted mb-2">写真は、スマホを横向き・4:3（標準の設定）で撮ってください。写真帳は、横向きの紙に、2×2で並びます。</div>
+
+                <details class="mb-2">
+                    <summary class="fw-bold" style="cursor:pointer;">⋯ その他（機種・メモ・取り消し）</summary>
+                    <label class="form-label small mb-1 mt-2">ブロワー機種・型番</label>
+                    <input id="bm_model" class="form-control form-control-lg mb-2" onchange="blowerSet('model', this.value)" />
+                    <label class="form-label small mb-1">メモ</label>
+                    <textarea id="bm_memo" class="form-control mb-3" rows="2" onchange="blowerSet('memo', this.value)"></textarea>
+                    <div class="form-check mb-1">
+                        <input class="form-check-input" type="checkbox" id="bm_cancel" onchange="blowerSet('cancelled', this.checked ? 'true' : 'false')" />
+                        <label class="form-check-label" for="bm_cancel">この案件を取り消す（誤って作られた、など）</label>
+                    </div>
+                </details>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary btn-lg w-100" data-bs-dismiss="modal">閉じる</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
+    <style>
+        /* 段階のボタン（薄緑＝済んだ。押すと、その場で選べる）。下に、押した人 */
+        .chips { display: flex; flex-wrap: wrap; gap: 8px 4px; align-items: flex-start; margin: 10px 0; }
+        .chip-col { display: flex; flex-direction: column; align-items: center; min-width: 56px; }
+        .chip { border: 0; border-radius: 999px; padding: 8px 12px; font-size: .95rem; font-weight: 700; background: #f1f5f9; color: #64748b; white-space: nowrap; min-height: 40px; }
+        .chip.done { background: #dcfce7; color: #166534; }
+        .chip.wait { background: #ffedd5; color: #9a3412; }
+        .chip.next { background: #fff; color: #1d4ed8; outline: 2px solid #2563eb; }
+        .chip.open { box-shadow: 0 0 0 3px rgba(37, 99, 235, .25); }
+        .who { font-size: .72rem; color: #64748b; margin-top: 2px; text-align: center; white-space: nowrap; min-height: 1em; }
+        .chip-menu { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+        .chip-menu:empty { display: none; }
+        .menu-btn { min-height: 48px; font-weight: 700; }
+        .step-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; margin-bottom: 12px; background: #fff; }
+        .photo-block { margin-top: 12px; padding-top: 10px; border-top: 1px dashed #cbd5e1; }
+        .blower-photo { width: 150px; }
+        .line-btn { border-color: #06c755; color: #06813a; font-weight: 700; }
+        .line-btn:hover { background: #06c755; color: #fff; }
+        .flash { animation: flash 1.6s ease-out 1; }
+        @@keyframes flash { 0% { box-shadow: 0 0 0 4px #2563eb; } 100% { box-shadow: 0 0 0 0 transparent; } }
+        @@media (max-width: 767.98px) {
+            .blower-photo { width: calc(50% - 4px); }
+            #blowerModal .modal-body { padding: 12px; }
+            .container-fluid { padding-left: 10px; padding-right: 10px; }
+        }
+    </style>
+    <script>
+        // ===== 状態 =====
+        const STATES = {};          // 案件Id → 状態
+        const OPEN = {};            // 案件Id → いま開いている段階のメニュー
+        let BS = null;              // いま操作している案件の状態
+        let blowerDirty = false;    // 写真を足したら、閉じたときに、一覧を読み直す
+
+        function fmt(iso) { if (!iso) return ''; const p = iso.split('-'); return parseInt(p[1], 10) + '/' + parseInt(p[2], 10); }
+        function yen(n) { return Number(n).toLocaleString() + '円'; }
+        // 入力された文字（名前・機種・担当者など）を、画面の部品ではなく、ただの文字として出す
+        function esc(v) { return String(v ?? '').replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+        const COLOR = { '診断待ち': '#dc2626', '許可待ち': '#0d9488', '修理中': '#d97706', '取付待ち': '#2563eb', '請求待ち': '#7c3aed', '完了': '#16a34a' };
+
+        // ===== LINE WORKS への共有（連携ではなく、共有。スマホの共有メニューから、LINE WORKS を選ぶ）=====
+        function buildMessage(kind) {
+            const s = BS;
+            const memo = s.memo ? '\nメモ：' + s.memo : '';
+            const amount = s.amount ? '\n金額：' + yen(s.amount) : '';
+            const head = s.place + '\n機種：' + (s.model || '未記入');
+            const md = function (iso) { if (!iso) return ''; const p = iso.split('-'); const t = new Date(); const same = (+p[0] === t.getFullYear() && +p[1] === t.getMonth() + 1 && +p[2] === t.getDate()); return same ? '今日' : (+p[1]) + '/' + (+p[2]); };
+            switch (kind) {
+                case 'approval': {
+                    const res = s.resolution === 'Replace' ? '新品への交換が必要です。' : '修理で直る見込みです。';
+                    let body = md(s.reported) + 'ブロワ不良がありました。' + res;
+                    if (s.requiresApproval) body += (s.amount ? '金額 ' + yen(s.amount) + '。' : '') + '許可をお願いします。';
+                    else body += '必要であれば役場に連絡願います。';
+                    if (s.repaired) body += '　' + md(s.repaired) + '修理しました。';
+                    return '【ブロワー】' + body + '\n' + head + memo;
+                }
+                case 'order': return '【ブロワー】部品の発注のお願い\n' + head + memo + '\n▶ 部品の発注を、お願いします。';
+                case 'repaired': return '【ブロワー】修理が終わりました\n' + head + amount + '\n▶ 担当（' + (s.inspector || '') + '）さんへ、連絡をお願いします。';
+                case 'installed': return '【ブロワー】取り付けが終わりました\n' + head + amount + '\n▶ 請求の準備を、お願いします。';
+                default: return head;
+            }
+        }
+        async function lineShare(id, kind) {
+            BS = STATES[id];
+            const text = buildMessage(kind);
+            const url = location.origin + (kind === 'approval' ? '/' : '/Blower?open=' + id);
+            if (navigator.share) {
+                try { await navigator.share({ title: 'ブロワー故障', text: text, url: url }); return; }
+                catch (e) { if (e && e.name === 'AbortError') return; }
+            }
+            try { await navigator.clipboard.writeText(text + '\n' + url); alert('文章を、コピーしました。LINE WORKS に、貼り付けて送ってください。'); }
+            catch (e) { prompt('この文章を、コピーして、LINE WORKS に送ってください', text + '\n' + url); }
+        }
+        function lineBtn(id, kind, label) {
+            return '<button type="button" class="btn btn-outline-success line-btn mt-2 w-100" onclick="lineShare(' + id + ', \'' + kind + '\')">💬 ' + label + '</button>';
+        }
+
+        // ===== 料金表（税抜）。押すと、請求金額に入る。100L以上は、上がることがある。変わったら、ここを直す =====
+        const PRICES = [
+            ['高槻 HP-100 1口（新規・同等品）', 55000],
+            ['高槻 XP-80 1口（新規・同等品）', 28000],
+            ['高槻 DUO-80 2口（新規・同等品）', 45000],
+            ['高槻 XP-40 1口（新規・同等品）', 20000],
+            ['ダイアフラム 120L 修理', 20000],
+            ['ダイアフラム 100L 修理', 12000],
+            ['ダイアフラム 80L 修理', 11000],
+        ];
+        function amountBox(s) {
+            return '<label class="fw-bold mb-1">💴 請求金額（円）' + (s.requiresApproval && !s.amount ? '<span class="badge bg-danger ms-1">別荘案件は、先に入れてください</span>' : '') + '</label>' +
+                '<input type="number" inputmode="numeric" min="0" step="1" id="amt_' + s.id + '" class="form-control form-control-lg mb-2" value="' + (s.amount ?? '') + '" onchange="stepSet(' + s.id + ', \'amount\', this.value, true)">' +
+                '<details class="mb-2"><summary class="small fw-bold" style="color:#0d9488;cursor:pointer;">📋 料金表から選ぶ（税抜）</summary><div class="d-flex flex-column gap-1 mt-1">' +
+                PRICES.map(function (x) { return '<button type="button" class="btn btn-outline-secondary text-start" onclick="stepSet(' + s.id + ', \'amount\', \'' + x[1] + '\', true)">' + x[0] + '　<b>' + x[1].toLocaleString() + '円</b></button>'; }).join('') +
+                '</div></details>';
+        }
+
+        // ===== 段階のボタン（薄緑）と、押したときのメニュー =====
+        function stepsOf(s) {
+            const list = [];
+            list.push({ key: 'resolution', label: s.resolution ? '診断：' + (s.resolution === 'Repair' ? '修理' : '交換') : '診断', done: !!s.resolution, by: s.resolutionBy, date: s.resolutionDate });
+            if (s.requiresApproval || s.approvalRequested) {
+                list.push({ key: 'approval', label: s.approved ? '許可' : (s.approvalRequested ? '許可：依頼中' : '許可'), done: !!s.approved, wait: !!s.approvalRequested && !s.approved, by: s.approvedBy, date: s.approved });
+            }
+            list.push({ key: 'repair', label: s.partsWaiting ? '修理（部品待ち）' : '修理', done: !!s.repaired, wait: s.partsWaiting, by: s.repairedBy, date: s.repaired });
+            list.push({ key: 'install', label: '取付', done: !!s.installed, by: s.installedBy, date: s.installed });
+            list.push({ key: 'bill', label: '請求', done: !!s.billed, by: s.billedBy, date: s.billed });
+            let nextSet = false;
+            list.forEach(function (x) { if (!x.done && !nextSet) { x.next = true; nextSet = true; } });
+            return list;
+        }
+
+        function undoLink(id, field) {
+            return '<div class="mt-2"><a href="#" class="small text-danger" onclick="stepSet(' + id + ', \'' + field + '\', \'\'); return false;">取り消す</a></div>';
+        }
+        function menuBtn(id, label, field, value, cls) {
+            return '<button type="button" class="btn ' + (cls || 'btn-primary') + ' menu-btn w-100 mt-2" onclick="stepSet(' + id + ', \'' + field + '\', \'' + value + '\')">' + label + '</button>';
+        }
+        function menuHtml(s, key) {
+            const id = s.id;
+            if (key === 'resolution') {
+                return '<div class="fw-bold mb-1">診断</div><div class="d-flex gap-2">' +
+                    '<button type="button" class="btn ' + (s.resolution === 'Repair' ? 'btn-success' : 'btn-primary') + ' menu-btn flex-fill" onclick="stepSet(' + id + ', \'resolution\', \'Repair\')">🔧 修理で直す</button>' +
+                    '<button type="button" class="btn ' + (s.resolution === 'Replace' ? 'btn-success' : 'btn-primary') + ' menu-btn flex-fill" onclick="stepSet(' + id + ', \'resolution\', \'Replace\')">🆕 新品に交換</button></div>' +
+                    (s.resolution ? undoLink(id, 'resolution') : '');
+            }
+            if (key === 'approval') {
+                let h = '<div class="fw-bold mb-1">🙏 元請けの許可' + (s.requiresApproval ? '（別荘案件：許可が出るまで、進められません）' : '') + '</div>';
+                if (s.approved) return h + '<div class="text-success fw-bold">許可をもらった ' + fmt(s.approved) + '</div>' + undoLink(id, 'approvedDate');
+                h += amountBox(s);
+                if (!s.approvalRequested) {
+                    h += lineBtn(id, 'approval', '元請けに、LINE WORKSで知らせる') + '<button type="button" class="btn btn-primary menu-btn w-100 mt-2" onclick="requestApproval(' + id + ')">🙏 元請けに、' + (s.requiresApproval ? '許可をお願いした' : '知らせた') + '（今日）</button>';
+                } else {
+                    h += '<div class="fw-bold" style="color:#0d9488;">依頼中（' + fmt(s.approvalRequested) + '）</div>' + lineBtn(id, 'approval', 'もう一度、LINE WORKSで送る') +
+                        menuBtn(id, '✅ 許可をもらった（今日）', 'approvedDate', 'today') + undoLink(id, 'approvalRequestedDate');
+                }
+                return h;
+            }
+            if (key === 'repair') {
+                if (s.repaired) return '<div class="fw-bold mb-1">修理</div><div class="text-success fw-bold">修理が終わった ' + fmt(s.repaired) + '</div>' + lineBtn(id, 'repaired', '修理が終わった、担当者への連絡を、とLINE WORKSで送る') + undoLink(id, 'repairedDate');
+                return '<div class="fw-bold mb-1">修理</div>' + menuBtn(id, '✅ 修理が終わった（今日）', 'repairedDate', 'today') +
+                    (s.partsWaiting
+                        ? '<div class="mt-3 fw-bold" style="color:#9a3412;">📦 部品待ち</div>' + lineBtn(id, 'order', '部品の発注を、LINE WORKSで頼む') + '<div class="mt-2"><a href="#" class="small text-danger" onclick="stepSet(' + id + ', \'parts\', \'\'); return false;">部品の依頼を取り消す</a></div>'
+                        : menuBtn(id, '📦 部品が必要（社長に、発注を頼む）', 'parts', 'Requested', 'btn-outline-primary'));
+            }
+            if (key === 'install') {
+                if (s.installed) return '<div class="fw-bold mb-1">取付</div><div class="text-success fw-bold">取り付けた ' + fmt(s.installed) + '</div>' + lineBtn(id, 'installed', '取り付けが終わった、請求の準備を、とLINE WORKSで送る') + undoLink(id, 'installedDate');
+                return '<div class="fw-bold mb-1">取付</div>' + menuBtn(id, '🔩 取り付けた（今日）', 'installedDate', 'today');
+            }
+            if (key === 'bill') {
+                let h = '<div class="fw-bold mb-1">請求</div>' + amountBox(s);
+                if (s.billed) return h + '<div class="text-success fw-bold">請求した ' + fmt(s.billed) + '</div>' + undoLink(id, 'billedDate');
+                return h + menuBtn(id, '💴 請求した（今日）', 'billedDate', 'today');
+            }
+            return '';
+        }
+
+        function renderCard(s) {
+            const el = document.getElementById('card_' + s.id);
+            if (!el) return;
+            el.style.borderLeft = '6px solid ' + (COLOR[s.stage] || '#64748b');
+            const steps = stepsOf(s);
+            const open = OPEN[s.id];
+            let chips = '';
+            steps.forEach(function (x) {
+                const cls = 'chip' + (x.done ? ' done' : x.wait ? ' wait' : x.next ? ' next' : '') + (open === x.key ? ' open' : '');
+                const who = x.by ? x.by + (x.date ? ' ' + fmt(x.date) : '') : (x.done && x.date ? fmt(x.date) : '');
+                chips += '<div class="chip-col"><button type="button" class="' + cls + '" onclick="chipTap(' + s.id + ', \'' + x.key + '\')">' + x.label + '</button><div class="who">' + (who ? esc(who) : '&nbsp;') + '</div></div>';
+            });
+            const photos = s.photos || 0;
+            el.innerHTML =
+                '<div class="fw-bold fs-5"><span class="text-muted me-2">No.' + esc(s.no) + '</span>' + esc(s.who) + ' 様' + (s.requiresApproval ? ' <span class="badge bg-dark align-middle" style="font-size:.7rem;">別荘</span>' : '') + (s.stage === '完了' ? ' <span class="badge bg-success align-middle" style="font-size:.7rem;">完了</span>' : '') + '</div>' +
+                '<div class="text-muted small">' + esc(s.where) + '　担当 ' + esc(s.inspector) + '</div>' +
+                '<div class="mt-1">🔧 ' + (s.model ? esc(s.model) : '機種 未記入') + '　<span class="small text-muted">確認 ' + fmt(s.reported) + '</span>' + (s.amount ? '　<span class="fw-bold" style="color:#7c3aed;">💴 ' + yen(s.amount) + '</span>' : '') + '</div>' +
+                '<div class="chips edit-only-chips">' + chips + '</div>' +
+                '<div class="chip-menu" id="menu_' + s.id + '">' + (open ? menuHtml(s, open) : '') + '</div>' +
+                '<button type="button" class="btn btn-primary btn-lg w-100 photo-btn" onclick="openBlower(' + s.id + ')">📷 写真帳' + (photos > 0 ? '（' + photos + '枚）' : '') + '</button>';
+        }
+
+        function chipTap(id, key) {
+            OPEN[id] = OPEN[id] === key ? null : key;
+            renderCard(STATES[id]);
+        }
+
+        // 1つの項目を、その場で保存する。keepOpen：メニューを閉じない（金額を入れたときなど）
+        async function stepSet(id, field, value, keepOpen) {
+            BS = STATES[id];
+            const ok = await blowerSet(field, value);
+            if (ok && !keepOpen) { OPEN[id] = null; renderCard(STATES[id]); }
+            return ok;
+        }
+        async function requestApproval(id) {
+            const el = document.getElementById('amt_' + id);
+            if (el && el.value.trim() !== String(STATES[id].amount ?? '')) { if (!(await stepSet(id, 'amount', el.value.trim(), true))) return; }
+            const s = STATES[id];
+            if (s.requiresApproval && !(Number(s.amount) > 0)) { alert('別荘案件は、先に、「請求金額（円）」を入れてください。'); const e2 = document.getElementById('amt_' + id); if (e2) e2.focus(); return; }
+            await stepSet(id, 'approvalRequestedDate', 'today');
+        }
+
+        async function blowerSet(field, value) {
+            try {
+                const res = await fetch('/Blower/Step', { method: 'POST', body: new URLSearchParams({ id: BS.id, field: field, value: value }) });
+                if (res.status === 400) { alert(await res.text()); return false; }
+                if (res.status === 403) { alert((await res.text()) || '権限がありません'); return false; }
+                if (!res.ok) throw new Error(await res.text());
+                const upd = await res.json();
+                const merged = Object.assign({}, STATES[BS.id] || BS, upd);
+                STATES[merged.id] = merged; BS = merged;
+                renderCard(merged);
+                if (document.getElementById('blowerModal').classList.contains('show')) renderBlower();
+                return true;
+            } catch (e) {
+                alert('保存できませんでした。電波を確認して、もう一度、押してください。\n' + (e.message || ''));
+                return false;
+            }
+        }
+
+        // ===== 写真帳の画面 =====
+        function renderBlower() {
+            const s = BS;
+            window.blowerResolution = s.resolution || '';
+            window.blowerModelText = s.model || '';
+            document.getElementById('bm_place').textContent = s.place;
+            document.getElementById('bm_book_x').href = '/Blower/PhotoBook?ids=' + s.id + '&format=xlsx';
+            document.getElementById('bm_book_p').href = '/Blower/PhotoBook?ids=' + s.id + '&format=pdf';
+            if (document.activeElement !== document.getElementById('bm_model')) document.getElementById('bm_model').value = s.model || '';
+            if (document.activeElement !== document.getElementById('bm_memo')) document.getElementById('bm_memo').value = s.memo || '';
+            document.getElementById('bm_cancel').checked = !!s.cancelled;
+        }
+        function openBlower(id) {
+            BS = STATES[id];
+            blowerDirty = false;
+            window.blowerCaseId = id;
+            renderBlower();
+            blowerLoadPhotos();
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('blowerModal')).show();
+        }
+        // 閉じたら、写真を足したときだけ、一覧を読み直す（写真の枚数を、新しくする）
+        document.getElementById('blowerModal').addEventListener('hidden.bs.modal', function () { if (blowerDirty) location.reload(); });
+
+        // ===== 起動：カードを作る =====
+        document.querySelectorAll('.blower-card[data-state]').forEach(function (el) {
+            const s = JSON.parse(el.dataset.state);
+            STATES[s.id] = s;
+            renderCard(s);
+        });
+        // LINE WORKS で届いたリンク（/Blower?open=案件Id）から、その案件へ
+        (function () {
+            const id = new URLSearchParams(location.search).get('open');
+            const el = id && document.getElementById('card_' + id);
+            if (el) { setTimeout(function () { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); }, 300); }
+        })();
+
+        // ===== 写真 =====
+        // 見出しの初期値（修理か交換かで変える。あとから書き直せる）
+        function blowerDefaultCaption(group, index) {
+            const model = window.blowerModelText ? '【' + window.blowerModelText + '】' : '';
+            const sets = {
+                Repair: ['分解清掃', '新品部品', '組み立て作業', '修理完了'],
+                InstallReplace: ['作業前', '新規ブロワー' + model + '開封', 'ブロワー　新旧比較', '新規ブロワー取付'],
+                InstallRepair: ['作業前', '修理品', '取付', '作業完了']
+            };
+            const key = group === 'Repair' ? 'Repair' : (window.blowerResolution === 'Replace' ? 'InstallReplace' : 'InstallRepair');
+            return sets[key][index % 4] || '';
+        }
+
+        // 写真の見出し・並び・削除を送る。断られたとき（完了した案件の写真は、管理者だけ、など）は、理由を出す。送れたら true
+        async function blowerPhotoPost(url, params) {
+            try {
+                const res = await fetch(url, { method: 'POST', body: new URLSearchParams(params) });
+                if (res.ok) return true;
+                alert((await res.text()) || 'できませんでした。');
+            } catch (e) {
+                alert('通信に失敗しました。もう一度、試してください。');
+            }
+            return false;
+        }
+
+        async function blowerLoadPhotos() {
+            ['Repair', 'Install'].forEach(g => { const a = document.getElementById('be_photos_' + g), b = document.getElementById('be_photo_msg_' + g); if (a) a.innerHTML = ''; if (b) b.textContent = ''; });
+            try {
+                const res = await fetch('/Blower/Photos/' + window.blowerCaseId);
+                const list = await res.json();
+                list.forEach(blowerRenderPhoto);
+            } catch (e) { /* 読めなくても、画面は使える */ }
+        }
+
+        function blowerRenderPhoto(p) {
+            const box = document.createElement('div');
+            box.className = 'border rounded p-1 bg-light blower-photo';
+            box.dataset.id = p.id;
+            const img = document.createElement('img');
+            img.src = p.url; img.style.width = '100%'; img.style.height = '100px'; img.style.objectFit = 'cover';
+            img.className = 'rounded'; img.loading = 'lazy';
+            const cap = document.createElement('input');
+            cap.className = 'form-control form-control-sm mt-1'; cap.value = p.caption; cap.placeholder = '見出し';
+            cap.style.fontSize = '0.85rem'; cap.style.padding = '2px 4px';
+            cap.onchange = async () => { if (!await blowerPhotoPost('/Blower/Photos/Caption', { id: p.id, caption: cap.value })) blowerLoadPhotos(); };
+            const bar = document.createElement('div');
+            bar.className = 'd-flex justify-content-between mt-1';
+            const mk = (txt, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm btn-outline-secondary py-0 px-2'; b.textContent = txt; b.onclick = fn; return b; };
+            bar.append(
+                mk('←', async () => { await blowerPhotoPost('/Blower/Photos/Move', { id: p.id, dir: -1 }); blowerLoadPhotos(); }),
+                mk('→', async () => { await blowerPhotoPost('/Blower/Photos/Move', { id: p.id, dir: 1 }); blowerLoadPhotos(); }),
+                mk('✕', async () => { if (!confirm('この写真を削除しますか？')) return; if (await blowerPhotoPost('/Blower/Photos/Delete', { id: p.id })) blowerDirty = true; blowerLoadPhotos(); })
+            );
+            box.append(img, cap, bar);
+            const holder = document.getElementById('be_photos_' + p.group);
+            if (holder) holder.appendChild(box);
+        }
+
+        // 写真を、長辺1280px・JPEGに小さくする（スマホの写真は大きいため）
+        async function blowerShrink(file) {
+            const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+            const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+            const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+            const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.8));
+            return { blob, w, h };
+        }
+
+        async function blowerAddPhotos(input, group) {
+            const files = [...input.files]; input.value = '';
+            const msg = document.getElementById('be_photo_msg_' + group);
+            const existing = document.querySelectorAll('#be_photos_' + group + ' > div').length;
+            let ok = 0, portrait = 0;
+            for (let i = 0; i < files.length; i++) {
+                msg.className = 'small text-primary'; msg.textContent = '写真を送っています… (' + (i + 1) + '/' + files.length + ')';
+                try {
+                    const { blob, w, h } = await blowerShrink(files[i]);
+                    if (h > w) portrait++;
+                    const fd = new FormData();
+                    fd.append('caseId', window.blowerCaseId); fd.append('group', group);
+                    fd.append('caption', blowerDefaultCaption(group, existing + i));
+                    fd.append('width', w); fd.append('height', h);
+                    fd.append('file', blob, 'photo.jpg');
+                    const res = await fetch('/Blower/Photos/Add', { method: 'POST', body: fd });
+                    if (!res.ok) throw new Error(await res.text());
+                    blowerRenderPhoto(await res.json()); ok++;
+                    blowerDirty = true;
+                } catch (e) {
+                    msg.className = 'small text-danger'; msg.textContent = '送れなかった写真があります（電波を確認して、もう一度「写真を選ぶ」から送ってください）: ' + (e.message || '');
+                    return;
+                }
+            }
+            msg.className = 'small text-success'; msg.textContent = ok + '枚 送りました。';
+            if (portrait > 0) {
+                msg.className = 'small text-warning fw-bold';
+                msg.textContent += ' ※ 縦向きの写真が ' + portrait + '枚 あります。横向き（4:3）で撮り直すと、写真帳がきれいに並びます。';
+            }
+        }
+
+        // 他の端末の更新を、自動で反映する（SignalR）。メニューや写真帳の画面を開いている間は、読み直さない
+        (function () {
+            if (typeof signalR === 'undefined') return;
+            let timer = null;
+            const conn = new signalR.HubConnectionBuilder().withUrl('/hubs/sync').withAutomaticReconnect([0, 2000, 5000, 10000, 30000]).build();
+            function refresh() {
+                const menuOpen = Object.keys(OPEN).some(function (k) { return OPEN[k]; });
+                if (menuOpen || document.querySelector('#blowerModal.show, #addModal.show')) { timer = setTimeout(refresh, 3000); return; }
+                location.reload();
+            }
+            conn.on('changed', function () { clearTimeout(timer); timer = setTimeout(refresh, 800); });
+            function start() { conn.start().catch(function () { setTimeout(start, 10000); }); }
+            start();
+        })();
+    </script>
+}

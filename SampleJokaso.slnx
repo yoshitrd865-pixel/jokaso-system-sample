@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SampleJokaso.Api/SampleJokaso.Api.csproj" />
+    <Project Path="src/SampleJokaso.Core/SampleJokaso.Core.csproj" />
+    <Project Path="src/SampleJokaso.Infrastructure/SampleJokaso.Infrastructure.csproj" />
+  </Folder>
+</Solution>

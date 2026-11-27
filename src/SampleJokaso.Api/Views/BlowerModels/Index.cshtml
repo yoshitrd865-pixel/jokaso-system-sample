@@ -1,0 +1,60 @@
+@using SampleJokaso.Core.Entities
+@{
+    ViewData["Title"] = "ブロワー型番";
+    var items = (List<BlowerModelOption>)ViewBag.Items;
+}
+<div class="container pb-5" style="max-width: 760px;">
+    <h2 class="fs-4 fw-bold mb-3">ブロワー型番</h2>
+    <p class="text-muted">
+        ブロワー不良のとき、点検の入力画面で、この一覧から型番を選べます。選んだ型番は、所見メモの「型番：」のあとに入り、<b>そのあと、メモで、自由に直せます</b>（末尾の文字が変わる機種があるため）。<br />
+        型番を直しても、過去の所見メモは変わりません。使わなくなった型番は、消さずに「外す」にします。
+    </p>
+
+    @if (TempData["Message"] is string msg)
+    {
+        <div class="alert alert-success">@msg</div>
+    }
+    @if (TempData["Error"] is string err)
+    {
+        <div class="alert alert-danger">@err</div>
+    }
+
+    <div class="bg-white rounded shadow-sm p-3 mb-4">
+        @foreach (var b in items)
+        {
+            <div class="d-flex flex-wrap align-items-center gap-2 py-2 border-bottom @(b.IsActive ? "" : "text-muted")">
+                <form method="post" asp-action="Move" class="d-inline-flex gap-1">
+                    <input type="hidden" name="id" value="@b.Id" />
+                    <button class="btn btn-sm btn-outline-secondary" type="submit" name="direction" value="-1" title="上へ">▲</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="submit" name="direction" value="1" title="下へ">▼</button>
+                </form>
+                <form method="post" asp-action="Rename" class="d-inline-flex gap-1 flex-grow-1">
+                    <input type="hidden" name="id" value="@b.Id" />
+                    <input name="name" class="form-control form-control-sm" style="min-width: 160px;" value="@b.Name" maxlength="64" />
+                    <button class="btn btn-sm btn-outline-primary" type="submit">直す</button>
+                </form>
+                <form method="post" asp-action="SetActive" class="d-inline">
+                    <input type="hidden" name="id" value="@b.Id" />
+                    <input type="hidden" name="active" value="@(b.IsActive ? "false" : "true")" />
+                    <button class="btn btn-sm btn-outline-secondary" type="submit">@(b.IsActive ? "外す" : "戻す")</button>
+                </form>
+                @if (!b.IsActive)
+                {
+                    <span class="small">（いま、選択肢に出ていません）</span>
+                }
+            </div>
+        }
+        @if (items.Count == 0)
+        {
+            <div class="text-muted py-2">まだ、ありません。</div>
+        }
+    </div>
+
+    <div class="bg-white rounded shadow-sm p-3">
+        <h3 class="fs-5 fw-bold">型番を追加</h3>
+        <form method="post" asp-action="Add" class="d-flex flex-wrap gap-2" autocomplete="off">
+            <input name="name" class="form-control" style="flex: 1 1 220px;" placeholder="例：高槻CP-80" maxlength="64" />
+            <button class="btn btn-primary" type="submit">追加</button>
+        </form>
+    </div>
+</div>

@@ -1,0 +1,179 @@
+﻿@using SampleJokaso.Core.Entities
+@inject SampleJokaso.Api.Services.TwoFactorPolicy Tf
+@{
+    ViewData["Title"] = "担当者アカウント";
+    var users = (List<AppUser>)ViewBag.Users;
+    int currentUserId = (int)ViewBag.CurrentUserId;
+    string RoleLabel(AppUserRole r) => r == AppUserRole.Administrator ? "管理者" : r == AppUserRole.Office ? "事務員" : r == AppUserRole.Viewer ? "元請け（見るだけ）" : "現場担当者";
+    // 2段階認証の表示（対象の人、または、すでに登録した人だけ）
+    string TfLabel(AppUser u) => u.TotpEnabled ? "2段階認証：登録済み" : "2段階認証：未登録";
+    bool TfShow(AppUser u) => u.TotpEnabled || (Tf.Required && Tf.AppliesToRole(u.Role));
+    string RoleBadge(AppUserRole r) => r == AppUserRole.Administrator ? "bg-primary" : r == AppUserRole.Office ? "bg-info text-dark" : r == AppUserRole.Viewer ? "bg-success" : "bg-secondary";
+}
+<div class="container pb-5" style="max-width: 980px;">
+    <h2 class="fs-4 fw-bold mb-3">担当者アカウント</h2>
+    <p class="text-muted">
+        現場の担当者ごとにアカウントを作ります。作ったIDとパスワードを担当者に伝え、Androidアプリを入れてもらえば、
+        アプリを開いて、そのIDとパスワードでログインするだけで使えます。<br />
+        <b>表示名は、担当者名と同じにしてください</b>（例：山田）。日報と、担当者ごとの表示は、この名前で分けます。
+    </p>
+
+    @if (TempData["Message"] is string msg)
+    {
+        <div class="alert alert-success">@msg</div>
+    }
+    @if (TempData["Error"] is string err)
+    {
+        <div class="alert alert-danger">@err</div>
+    }
+
+    <div class="table-responsive bg-white rounded shadow-sm mb-4 d-none d-lg-block">
+        <table class="table align-middle mb-0">
+            <thead class="table-light">
+                <tr><th>ID</th><th>表示名</th><th>権限</th><th>状態</th><th>最終ログイン</th><th style="min-width: 320px;">操作</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var u in users)
+                {
+                    <tr class="@(u.IsActive ? "" : "text-muted")">
+                        <td>@u.Username</td>
+                        <td class="fw-bold">@u.DisplayName</td>
+                        <td>@RoleLabel(u.Role)</td>
+                        <td>@(u.IsActive ? "利用中" : "停止中")@if (TfShow(u)) { <div class="small @(u.TotpEnabled ? "text-success" : "text-muted")">@TfLabel(u)</div> }</td>
+                        <td>@(u.LastLoginAt?.ToString("M/d HH:mm") ?? "－")</td>
+                        <td>
+                            <form method="post" asp-action="Rename" class="d-flex flex-wrap gap-1 align-items-center mb-1">
+                                <input type="hidden" name="id" value="@u.Id" />
+                                <input name="displayName" class="form-control form-control-sm" style="width: 140px;" value="@u.DisplayName" maxlength="64" />
+                                <label class="small text-muted d-inline-flex align-items-center gap-1 mb-0"><input type="checkbox" name="cascade" value="true" checked /> 過去の記録も直す</label>
+                                <button class="btn btn-sm btn-outline-primary" type="submit">表示名を変更</button>
+                            </form>
+                            @if (u.Id != currentUserId)
+                            {
+                                <form method="post" asp-action="SetRole" class="d-inline-flex gap-1 mb-1">
+                                <input type="hidden" name="id" value="@u.Id" />
+                                <select name="role" class="form-select form-select-sm" style="width: 150px;">
+                                    @foreach (var r in new[] { AppUserRole.FieldWorker, AppUserRole.Office, AppUserRole.Administrator, AppUserRole.Viewer })
+                                    {
+                                        <option value="@((int)r)" selected="@(r == u.Role)">@RoleLabel(r)</option>
+                                    }
+                                </select>
+                                <button class="btn btn-sm btn-outline-primary" type="submit">権限を変更</button>
+                            </form>
+                            }
+                            <form method="post" asp-action="ResetPassword" class="d-inline-flex gap-1 mb-1">
+                                <input type="hidden" name="id" value="@u.Id" />
+                                <input type="password" name="newPassword" class="form-control form-control-sm" style="width: 150px;" placeholder="新しいパスワード" autocomplete="new-password" />
+                                <button class="btn btn-sm btn-outline-primary" type="submit">変更</button>
+                            </form>
+                            @if (u.TotpEnabled)
+                            {
+                                <form method="post" asp-action="ResetTwoFactor" class="d-inline" onsubmit="return confirm('「@u.DisplayName」さんの2段階認証を解除します。次のログインで、登録し直してもらいます。よろしいですか？');">
+                                    <input type="hidden" name="id" value="@u.Id" />
+                                    <button class="btn btn-sm btn-outline-secondary" type="submit">2段階認証を解除</button>
+                                </form>
+                            }
+                            @if (u.Id != currentUserId)
+                            {
+                                <form method="post" asp-action="SetActive" class="d-inline">
+                                    <input type="hidden" name="id" value="@u.Id" />
+                                    <input type="hidden" name="active" value="@(u.IsActive ? "false" : "true")" />
+                                    <button class="btn btn-sm btn-outline-secondary" type="submit">@(u.IsActive ? "停止" : "再開")</button>
+                                </form>
+                                <form method="post" asp-action="Delete" class="d-inline" onsubmit="return confirm('「@u.DisplayName」さんのアカウントを削除します。よろしいですか？');">
+                                    <input type="hidden" name="id" value="@u.Id" />
+                                    <button class="btn btn-sm btn-outline-danger" type="submit">削除</button>
+                                </form>
+                            }
+                            else
+                            {
+                                <span class="small text-muted ms-1">（ログイン中）</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <!-- スマホ・タブレット：アカウントごとのカード -->
+    <div class="d-lg-none mb-4">
+        @foreach (var u in users)
+        {
+            <div class="bg-white rounded shadow-sm p-3 mb-2 @(u.IsActive ? "" : "text-muted")">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span class="fw-bold fs-5">@u.DisplayName</span>
+                    <span class="badge @RoleBadge(u.Role)">@RoleLabel(u.Role)</span>
+                    <span class="badge @(u.IsActive ? "bg-success" : "bg-dark")">@(u.IsActive ? "利用中" : "停止中")</span>
+                    @if (TfShow(u)) { <span class="badge @(u.TotpEnabled ? "bg-success" : "bg-secondary")">@TfLabel(u)</span> }
+                    <span class="small text-muted ms-auto">ID @u.Username ／ 最終ログイン @(u.LastLoginAt?.ToString("M/d HH:mm") ?? "－")</span>
+                </div>
+                <form method="post" asp-action="Rename" class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                    <input type="hidden" name="id" value="@u.Id" />
+                    <input name="displayName" class="form-control" style="flex: 1 1 160px;" value="@u.DisplayName" maxlength="64" />
+                    <button class="btn btn-outline-primary" type="submit">表示名を変更</button>
+                    <label class="small text-muted d-flex align-items-center gap-1 w-100 mb-0"><input type="checkbox" name="cascade" value="true" checked /> 過去の記録の担当者名も、新しい名前に直す</label>
+                </form>
+                @if (u.Id != currentUserId)
+                {
+                    <form method="post" asp-action="SetRole" class="d-flex gap-2 mb-2">
+                    <input type="hidden" name="id" value="@u.Id" />
+                    <select name="role" class="form-select" style="flex: 1 1 160px;">
+                        @foreach (var r in new[] { AppUserRole.FieldWorker, AppUserRole.Office, AppUserRole.Administrator, AppUserRole.Viewer })
+                        {
+                            <option value="@((int)r)" selected="@(r == u.Role)">@RoleLabel(r)</option>
+                        }
+                    </select>
+                    <button class="btn btn-outline-primary" type="submit">権限を変更</button>
+                </form>
+                }
+                <form method="post" asp-action="ResetPassword" class="d-flex gap-2 mb-2">
+                    <input type="hidden" name="id" value="@u.Id" />
+                    <input type="password" name="newPassword" class="form-control" style="flex: 1 1 160px;" placeholder="新しいパスワード" autocomplete="new-password" />
+                    <button class="btn btn-outline-primary" type="submit">変更</button>
+                </form>
+                @if (u.TotpEnabled)
+                {
+                    <form method="post" asp-action="ResetTwoFactor" class="mb-2" onsubmit="return confirm('「@u.DisplayName」さんの2段階認証を解除します。次のログインで、登録し直してもらいます。よろしいですか？');">
+                        <input type="hidden" name="id" value="@u.Id" />
+                        <button class="btn btn-outline-secondary" type="submit">2段階認証を解除</button>
+                    </form>
+                }
+                @if (u.Id != currentUserId)
+                {
+                    <div class="d-flex gap-2">
+                        <form method="post" asp-action="SetActive" class="d-inline">
+                            <input type="hidden" name="id" value="@u.Id" />
+                            <input type="hidden" name="active" value="@(u.IsActive ? "false" : "true")" />
+                            <button class="btn btn-outline-secondary" type="submit">@(u.IsActive ? "停止" : "再開")</button>
+                        </form>
+                        <form method="post" asp-action="Delete" class="d-inline" onsubmit="return confirm('「@u.DisplayName」さんのアカウントを削除します。よろしいですか？');">
+                            <input type="hidden" name="id" value="@u.Id" />
+                            <button class="btn btn-outline-danger" type="submit">削除</button>
+                        </form>
+                    </div>
+                }
+                else
+                {
+                    <div class="small text-muted">（ログイン中のアカウントです）</div>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="bg-white rounded shadow-sm p-3">
+        <h3 class="fs-5 fw-bold">アカウントを追加</h3>
+        <form method="post" asp-action="Create" class="row g-2" autocomplete="off">
+            <div class="col-12 col-md-3"><label class="form-label small mb-1">ID</label><input name="username" class="form-control" autocapitalize="none" /></div>
+            <div class="col-12 col-md-3"><label class="form-label small mb-1">表示名（担当者名）</label><input name="displayName" class="form-control" /></div>
+            <div class="col-12 col-md-3"><label class="form-label small mb-1">パスワード（8文字以上）</label><input name="password" type="password" class="form-control" autocomplete="new-password" /></div>
+            <div class="col-12 col-md-3 d-flex flex-wrap align-items-end gap-2">
+                <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="isAdmin" value="true" id="isAdmin" /><label class="form-check-label text-nowrap" for="isAdmin">管理者</label></div>
+                <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="isOffice" value="true" id="isOffice" /><label class="form-check-label text-nowrap" for="isOffice">事務員</label></div>
+                <div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="isViewer" value="true" id="isViewer" /><label class="form-check-label text-nowrap" for="isViewer">元請け（見るだけ）</label></div>
+                <button class="btn btn-primary ms-auto" type="submit">追加</button>
+            </div>
+        </form>
+        <div class="small text-muted mt-2">管理者は、アカウントの管理や、編集・提出モードなどができます。担当者は、どちらも付けず「現場担当者」にしてください。管理者（社長・会長・事務所）は、ブロワーの金額を入れられます。作業員は、金額が見えず、入れられません。「元請け（見るだけ）」は、管理簿（提出モード）の閲覧と、PDFのダウンロードだけができます（アプリには、ログインできません）。</div>
+    </div>
+</div>

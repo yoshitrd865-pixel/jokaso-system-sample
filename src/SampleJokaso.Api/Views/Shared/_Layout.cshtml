@@ -1,0 +1,247 @@
+@inject SampleJokaso.Infrastructure.Data.JokasoDbContext RequestDb
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>@ViewData["Title"] - 浄化槽点検システム</title>
+    
+    <!-- PWA 設定 -->
+    <link rel="manifest" href="~/manifest.json">
+    <meta name="theme-color" content="#0056b3">
+    <link rel="apple-touch-icon" href="~/images/icon-180.png">
+    <link rel="icon" type="image/png" href="~/images/favicon-64.png">
+
+    <!-- Bootstrap 5 (CDN) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    
+    <style>
+        body { font-size: 16px; background-color: #f8f9fa; }
+        .navbar-brand { font-weight: bold; font-size: 1.25rem; }
+        /* 上の帯：深い青のグラデーション・下の角を丸く */
+        .app-navbar {
+            background: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 55%, #2563eb 100%);
+            border-radius: 0 0 20px 20px;
+            box-shadow: 0 6px 18px rgba(30, 58, 138, 0.28);
+            padding: 10px 6px;
+        }
+        .app-navbar .navbar-brand { letter-spacing: 0.02em; }
+        .app-navbar .nav-btn {
+            border-radius: 999px; padding: 6px 14px; font-size: 0.95rem; font-weight: 600;
+            color: #fff; border: 1px solid rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.08);
+            text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        }
+        .app-navbar .nav-btn:hover, .app-navbar .nav-btn:active { background: rgba(255, 255, 255, 0.22); color: #fff; }
+        .app-navbar .navbar-toggler { border: 1px solid rgba(255, 255, 255, 0.6); border-radius: 12px; padding: 6px 10px; }
+        .app-navbar .navbar-toggler:focus { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35); }
+        .app-navbar .nav-user { color: rgba(255, 255, 255, 0.9); font-size: 0.9rem; }
+        /* スマホ・タブレット：☰ を開くと、ボタンが縦に並ぶ（押しやすい大きさ） */
+        @@media (max-width: 991.98px) {
+            .app-navbar .navbar-collapse { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.25); }
+            .app-navbar .nav-btn { width: 100%; padding: 12px 14px; font-size: 1.05rem; justify-content: flex-start; }
+            .app-navbar .nav-user { padding: 2px 4px 6px; }
+        }
+        /* 項目の多い人（管理者・事務員・現場担当者）は、パソコンでも、スマホと同じ：☰にまとめる。広い画面では、右に寄せて、幅を抑える。
+           元請け（項目が3つだけ）は、外に並べたまま */
+        /* メニューは、青い帯を伸ばさず、上に重ねて出す（帯の高さは、変わらない） */
+        .app-navbar.menu-collapsed { position: relative; }
+        .app-navbar.menu-collapsed .navbar-collapse {
+            position: absolute; top: calc(100% + 6px); right: 10px; width: min(380px, calc(100vw - 20px)); margin: 0; padding: 12px;
+            background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 16px;
+            box-shadow: 0 14px 34px rgba(15, 23, 42, 0.4); z-index: 1050; max-height: calc(100vh - 90px); overflow-y: auto;
+        }
+        .app-navbar.menu-collapsed .nav-btn { width: 100%; padding: 12px 14px; font-size: 1.05rem; justify-content: flex-start; }
+        .app-navbar.menu-collapsed .nav-user { padding: 0 4px 6px; white-space: nowrap; }
+        .form-control, .form-select, .btn { font-size: 1.1rem; padding: 0.65rem 0.8rem; border-radius: 8px; }
+        .navbar-brand .brand-logo { height: 26px; width: auto; margin-right: 8px; vertical-align: -5px; background: #fff; border-radius: 7px; padding: 2px; }
+        /* 「このアプリについて」：メニューのいちばん下の1行と、開くカード */
+        .about-row { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 12px; background: rgba(255, 255, 255, 0.92); color: #334155; font-size: .95rem; text-align: left; }
+        .about-row img { width: 28px; height: 28px; border-radius: 7px; flex: 0 0 auto; }
+        .about-row .ar-ver { margin-left: auto; color: #94a3b8; font-size: .8rem; white-space: nowrap; }
+        /* 元請け（メニューが、横に並ぶ）では、幅いっぱいにしない */
+        @@media (min-width: 992px) { .app-navbar.navbar-expand-lg .about-row { width: auto; margin-top: 0; } }
+        .about-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, .5); z-index: 2000; display: none; }
+        .about-card { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(92vw, 360px); z-index: 2001; display: none; background: #04296e; color: #fff; border-radius: 18px; padding: 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, .35); }
+        .about-card.on, .about-backdrop.on { display: block; }
+        .about-card .ac-head { display: flex; gap: 14px; align-items: center; }
+        .about-card .ac-head img { width: 64px; height: 64px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, .25); background: #fff; }
+        .about-card .ac-name { font-size: 1.15rem; font-weight: 700; margin: 0; }
+        .about-card .ac-sub { font-size: .8rem; opacity: .8; margin: 2px 0 0; }
+        .about-card .ac-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: .85rem; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .25); }
+        .about-card .ac-kv span:nth-child(odd) { opacity: .7; }
+        .about-card .ac-commit { display: inline-block; margin-left: 6px; font-size: .75rem; background: rgba(255, 255, 255, .16); border-radius: 10px; padding: 0 8px; font-family: ui-monospace, monospace; }
+        .about-card .ac-close { display: block; width: 100%; margin-top: 16px; padding: 9px; border: 1px solid rgba(255, 255, 255, .4); border-radius: 10px; background: transparent; color: #fff; font-size: .95rem; }
+    </style>
+</head>
+<body>
+    <div style="background:#fef3c7;color:#92400e;border-bottom:1px solid #fcd34d;padding:8px 16px;text-align:center;font-weight:700;">⚠ これはサンプルです。本物の個人情報は入力しないでください。</div>
+    <header>
+        <nav class="navbar navbar-dark app-navbar mb-3 @(User.IsInRole("Viewer") ? "navbar-expand-lg" : "menu-collapsed")">
+            <div class="container-fluid">
+                <a class="navbar-brand" href="/"><img class="brand-logo" src="~/images/logo-d.png" alt="" />浄化槽 点検管理（サンプル）</a>
+                @{
+                    // 元請けからの依頼の、受付待ちの件数（会社の人だけ）。☰ を開かなくても気づけるように、☰ にも赤い丸を出す
+                    int openRequests = User.Identity?.IsAuthenticated == true && !User.IsInRole("Viewer")
+                        ? await SampleJokaso.Api.Controllers.RequestController.OpenCountAsync(RequestDb) : 0;
+                }
+                <button class="navbar-toggler position-relative" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="メニューを開く">
+                    <span class="navbar-toggler-icon"></span>
+                    @if (openRequests > 0)
+                    {
+                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" title="元請けからの、新しい依頼">@openRequests</span>
+                    }
+                </button>
+                <div class="collapse navbar-collapse" id="mainNav">
+                    <div class="nav-list ms-lg-auto d-flex flex-column @(User.IsInRole("Viewer") ? "flex-lg-row align-items-lg-center mt-lg-0" : "") align-items-stretch gap-2 mt-2">
+                        @if (User.Identity?.IsAuthenticated == true)
+                        {
+                            <span class="nav-user">@User.Identity.Name さん</span>
+                            @if (!User.IsInRole("Viewer"))
+                            {
+                                <a class="nav-btn" href="/Request">📨 元請けからの依頼@(openRequests > 0 ? Html.Raw($" <span class=\"badge rounded-pill bg-danger\">{openRequests}</span>") : Html.Raw(""))</a>
+                                <a class="nav-btn" href="/Blower">🔧 ブロワー故障</a>
+                                <a class="nav-btn" href="/DailyReport">📝 日報</a>
+                                <a class="nav-btn" href="/Ledger/Summary">📋 ブロワー不良・清掃一覧</a>
+                            }
+                            else
+                            {
+                                <a class="nav-btn" href="/">📋 管理簿</a>
+                                <a class="nav-btn" href="/Ledger/Summary">📋 ブロワー不良・清掃一覧</a>
+                                <a class="nav-btn" href="/Request">📝 依頼</a>
+                            }
+                            @if (User.IsInRole("Administrator") || User.IsInRole("Office"))
+                            {
+                                <a class="nav-btn" href="/Audit">📜 変更履歴</a>
+                            }
+                            @if (User.IsInRole("Administrator"))
+                            {
+                                <a class="nav-btn" href="/BlowerModels">🌀 ブロワー型番</a>
+                            }
+                        }
+                        @if (User.Identity?.IsAuthenticated == true)
+                        {
+                            <form method="post" asp-controller="Account" asp-action="Logout" class="d-flex m-0">
+                                <button type="submit" class="nav-btn w-100">ログアウト</button>
+                            </form>
+                            @* このアプリについて（名前・版・デプロイした日）。ふだんは、見なくてよいので、1行だけ *@
+                            <button type="button" class="about-row" id="aboutOpen" aria-haspopup="dialog">
+                                <img src="~/images/icon-192.png" alt="" />
+                                <span>このアプリについて</span>
+                                <span class="ar-ver">@SampleJokaso.Api.Services.AppVersion.Version ›</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <div class="container">
+        <main role="main" class="pb-5">
+            @RenderBody()
+        </main>
+    </div>
+
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <div class="about-backdrop" id="aboutBackdrop"></div>
+        <div class="about-card" id="aboutCard" role="dialog" aria-label="このアプリについて">
+            <div class="ac-head">
+                <img src="~/images/icon-192.png" alt="" />
+                <div>
+                    <p class="ac-name">@SampleJokaso.Api.Services.AppVersion.AppName</p>
+                    <p class="ac-sub">@SampleJokaso.Api.Services.AppVersion.SystemName</p>
+                </div>
+            </div>
+            <div class="ac-kv">
+                <span>会社</span><span>@SampleJokaso.Api.Services.AppVersion.Company</span>
+                <span>バージョン</span><span>@(SampleJokaso.Api.Services.AppVersion.Version.Length > 0 ? SampleJokaso.Api.Services.AppVersion.Version : "—")@if (SampleJokaso.Api.Services.AppVersion.Commit.Length > 0) { <span class="ac-commit">@SampleJokaso.Api.Services.AppVersion.Commit</span> }</span>
+                <span>更新日</span><span>@(SampleJokaso.Api.Services.AppVersion.BuiltText.Length > 0 ? SampleJokaso.Api.Services.AppVersion.BuiltText : "—")</span>
+            </div>
+            <button type="button" class="ac-close" id="aboutClose">閉じる</button>
+        </div>
+        <script>
+            (function () {
+                var o = document.getElementById('aboutOpen'), c = document.getElementById('aboutCard'), b = document.getElementById('aboutBackdrop'), x = document.getElementById('aboutClose');
+                if (!o || !c) return;
+                function show(on) { c.classList.toggle('on', on); b.classList.toggle('on', on); }
+                o.addEventListener('click', function () { show(true); });
+                x.addEventListener('click', function () { show(false); });
+                b.addEventListener('click', function () { show(false); });
+            })();
+        </script>
+    }
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- メニュー（☰）の外を押したら、閉じる -->
+    <script>
+        document.addEventListener('click', function (e) {
+            var nav = document.querySelector('.app-navbar.menu-collapsed #mainNav');
+            if (!nav || !nav.classList.contains('show')) return;
+            if (nav.contains(e.target) || e.target.closest('.navbar-toggler')) return;
+            bootstrap.Collapse.getOrCreateInstance(nav).hide();
+        });
+    </script>
+
+    <!-- PWA Service Worker 登録 -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/service-worker.js')
+                    .then(reg => console.log('PWA Ready:', reg.scope))
+                    .catch(err => console.error('PWA Reg Failed:', err));
+            });
+        }
+    </script>
+    @if (User.Identity?.IsAuthenticated == true && SampleJokaso.Api.Services.IdleLogout.AppliesTo(Context.Request))
+    {
+        <!-- パソコンの自動ログアウト：30分、操作がなければ、ログアウトする。29分で知らせて、「続ける」を押せる。サーバーでも、同じ時間で、無効にする（IdleLogout.cs）。スマホ・タブレットは、出さない -->
+        <script>
+        (function () {
+            var LIMIT = @(SampleJokaso.Api.Services.IdleLogout.Minutes) * 60000, WARN = LIMIT - 60000, KEY = 'jokaso_last_active';
+            var lastPing = 0, warnBox = null;
+            function readLast() { var v = 0; try { v = parseInt(localStorage.getItem(KEY) || '0', 10) || 0; } catch (e) { } return Math.max(v, window.__jokasoLast || 0); }
+            function toLogin() { location.href = '/Account/Login?idle=1'; }
+            function ping() {
+                lastPing = Date.now();
+                fetch('/Session/KeepAlive', { method: 'POST', credentials: 'same-origin' })
+                    .then(function (r) { if (r.redirected || r.status === 401 || r.status === 403) toLogin(); })
+                    .catch(function () { });
+            }
+            function mark(force) {
+                var t = Date.now();
+                if (!force && (warnBox || t - (window.__jokasoLast || 0) < 5000)) return;   // 知らせの表示中は、「続ける」だけが、使っている印になる
+                window.__jokasoLast = t;
+                try { localStorage.setItem(KEY, String(t)); } catch (e) { }
+                if (t - lastPing > 60000) ping();
+            }
+            function showWarn(sec) {
+                if (!warnBox) {
+                    warnBox = document.createElement('div');
+                    warnBox.style.cssText = 'position:fixed;inset:0;z-index:5000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:14px;';
+                    warnBox.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;width:100%;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,.35);">'
+                        + '<div style="font-weight:800;font-size:1.1rem;margin-bottom:6px;">まもなく、ログアウトします</div>'
+                        + '<div style="color:#334155;line-height:1.6;margin-bottom:12px;">しばらく使っていないので、<b id="jokasoIdleSec"></b>秒後に、自動でログアウトします。</div>'
+                        + '<button type="button" id="jokasoIdleKeep" style="display:block;width:100%;border:0;background:#1d4ed8;color:#fff;border-radius:10px;padding:12px;font-weight:700;font-size:1rem;">続ける</button></div>';
+                    document.body.appendChild(warnBox);
+                    warnBox.querySelector('#jokasoIdleKeep').addEventListener('click', function () { var b = warnBox; warnBox = null; document.body.removeChild(b); mark(true); });
+                }
+                warnBox.querySelector('#jokasoIdleSec').textContent = sec;
+            }
+            ['mousedown', 'keydown', 'touchstart', 'wheel', 'mousemove', 'scroll'].forEach(function (ev) { window.addEventListener(ev, function () { mark(false); }, { passive: true, capture: true }); });
+            mark(true);   // 画面が開けた＝サーバーは、まだログインを有効と見ている（時間切れなら、ここへ来る前に、ログイン画面へ移る）
+            setInterval(function () {
+                var idle = Date.now() - readLast();
+                if (idle >= LIMIT) toLogin();
+                else if (idle >= WARN) showWarn(Math.max(1, Math.ceil((LIMIT - idle) / 1000)));
+                else if (warnBox) { document.body.removeChild(warnBox); warnBox = null; }   // 別の画面（タブ）で、使い始めたとき
+            }, 5000);
+        })();
+        </script>
+    }
+
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

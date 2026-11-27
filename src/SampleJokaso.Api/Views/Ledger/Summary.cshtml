@@ -1,0 +1,237 @@
+@model SampleJokaso.Api.Controllers.LedgerSummaryViewModel
+
+@{
+    ViewData["Title"] = "ブロワー不良・清掃一覧";
+    bool isViewer = User.IsInRole("Viewer");
+    // ブロワー案件の段階の色（ブロワー故障の画面と同じ）
+    string StageColor(string s) => s switch
+    {
+        "診断待ち" => "#dc2626",
+        "許可待ち" => "#0d9488",
+        "修理中" => "#d97706",
+        "取付待ち" => "#2563eb",
+        "請求待ち" => "#7c3aed",
+        "完了" => "#16a34a",
+        _ => "#64748b",
+    };
+}
+
+<style>
+    /* アプリ全体と同じ見た目（角の丸いカード・ボタン・色のバッジ）。印刷のときは、紙の用紙の形（モノクロの罫線）にする */
+    #summary-screen {
+        background: #fff; width: 100%; max-width: min(98vw, 1180px); margin: 0 auto 24px; padding: 20px 22px;
+        border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+    }
+    .sm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .sm-head h2 { font-size: 1.35rem; font-weight: 800; margin: 0; }
+    .sm-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+    .sm-btn { display: inline-block; padding: 8px 16px; border-radius: 10px; font-size: 14px; font-weight: 700; border: 0; color: #fff; cursor: pointer; text-decoration: none; }
+    .sm-btn.print { background: #7c3aed; box-shadow: 0 2px 4px rgba(124, 58, 237, 0.2); }
+    .sm-btn.back { background: #fff; color: #475569; border: 1px solid #cbd5e1; }
+    .sm-btn:hover { filter: brightness(0.95); }
+
+    .sm-months { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 14px; }
+    .sm-months .lbl { font-weight: 700; color: #334155; }
+    .sm-chip { padding: 5px 16px; border-radius: 999px; font-weight: 700; font-size: 14px; text-decoration: none; border: 2px solid #2563eb; background: #fff; color: #2563eb; }
+    .sm-chip.active { background: #2563eb; color: #fff; }
+
+    .summary-header-title { font-size: 1.25rem; font-weight: 800; text-align: center; margin: 6px 0 10px; padding-bottom: 8px; border-bottom: 2px solid #0f172a; }
+    .sm-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: #475569; margin-bottom: 10px; }
+    .sm-count { border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px; background: #f8fafc; }
+    .sm-count b { font-size: 16px; }
+    .sm-count .tiers { margin-left: 10px; color: #334155; }
+
+    .summary-sub-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 800; margin: 18px 0 8px; padding-left: 10px; border-left: 5px solid var(--c, #64748b); }
+    .summary-sub-title .n { font-weight: 600; color: #64748b; font-size: 13px; }
+    .sm-scroll { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 12px; }
+    .summary-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+    .summary-table th { background: #f1f5f9; color: #334155; font-weight: 800; font-size: 12.5px; padding: 8px 6px; text-align: center; border-bottom: 1px solid #cbd5e1; white-space: nowrap; }
+    .summary-table td { padding: 8px 6px; font-size: 13px; text-align: center; border-bottom: 1px solid #eef2f7; }
+    .summary-table tbody tr:last-child td { border-bottom: 0; }
+    .summary-table tbody tr:nth-child(even) td { background: #fafcff; }
+    .summary-table td.left { text-align: left; }
+    .summary-table td.empty { color: #94a3b8; padding: 14px; }
+    .sm-stage { display: inline-block; color: #fff; font-weight: 700; font-size: 12px; border-radius: 999px; padding: 2px 10px; text-decoration: none; white-space: nowrap; }
+
+    @@page { size: A4 portrait; margin: 10mm; }
+    @@media print {
+        body { background: #fff !important; padding: 0 !important; }
+        header, .navbar, footer { display: none !important; }
+        .no-print { display: none !important; }
+        .container { max-width: 100% !important; padding: 0 !important; }
+        #summary-screen { border: none; box-shadow: none; padding: 0; width: 100%; max-width: 100%; border-radius: 0; }
+        .sm-scroll { border: none; border-radius: 0; overflow: visible; }
+        .summary-table { min-width: 0; }
+        .summary-table th, .summary-table td { border: 1px solid #000; font-size: 10.5px; padding: 4px 3px; }
+        .summary-table { border: 1px solid #000; }
+        .summary-table tbody tr:last-child td { border-bottom: 1px solid #000; }   /* 画面用の「最後の行は線なし」を、印刷では、やめる */
+        #summary-screen { padding-right: 2px; }   /* 右端の罫線が、用紙の端で切れないように */
+        .summary-header-title { font-size: 16px; }
+        .summary-table th { background: #e5e7eb; color: #000; }
+        .summary-table tbody tr:nth-child(even) td { background: #fff; }
+        .sm-stage { color: #000 !important; background: none !important; border: 1px solid #000; }
+        .sm-count { background: #fff; border-color: #000; }
+        .summary-sub-title { border-left-color: #000; }
+    }
+</style>
+
+<div id="summary-screen">
+    <div class="sm-head no-print">
+        <h2>📋 ブロワー不良・清掃一覧</h2>
+        <div class="sm-actions">
+            <button type="button" class="sm-btn print" onclick="window.print()">🖨 印刷</button>
+            <a href="@Url.Action("Index", "Ledger")" class="sm-btn back">← 管理簿</a>
+        </div>
+    </div>
+
+    <div class="sm-months no-print">
+        <span class="lbl">月度：</span>
+        @foreach (var m in new[] { 6, 9, 12, 3 })
+        {
+            <a href="/Ledger/Summary?year=@Model.TargetYear&month=@m" class="sm-chip @(m == Model.TargetMonth ? "active" : "")">@(m)月度</a>
+        }
+    </div>
+
+    <div class="summary-header-title">令和@(Model.TargetYear - 2018)年 @Model.TargetMonth 月度 浄化槽点検 ブロワー不良・清掃一覧表</div>
+
+    <div class="sm-meta">
+        <div>提出先：サンプル環境(株) / サンプル村役場 / くみ取り業者 各位</div>
+        <div>点検月：令和@(Model.TargetYear - 2018)年 @Model.TargetMonth 月</div>
+    </div>
+
+    <div class="sm-count">
+        <b>今回の点検：@Model.InspectedCount 件</b>（対象 @Model.TargetCount 件@(Model.InspectedCount < Model.TargetCount ? "。まだ " + (Model.TargetCount - Model.InspectedCount) + " 件" : "")）
+        @if (Model.TierCounts.Count > 0)
+        {
+            <span class="tiers">@string.Join("　／　", Model.TierCounts.Select(t => $"{t.Tier} {t.Inspected}件"))</span>
+        }
+    </div>
+
+    <div class="summary-sub-title" style="--c:#0d9488;">1. 清掃依頼・汚泥くみ取りが必要な現場 (◯) <span class="n">@Model.CleanItems.Count 件</span></div>
+    <div class="sm-scroll">
+        <table class="summary-table">
+            <thead>
+                <tr>
+                    <th style="width:56px;">管理No.</th>
+                    <th style="width:84px;">地区</th>
+                    <th style="width:84px;">番地</th>
+                    <th>使用者名</th>
+                    <th style="width:54px;">人槽</th>
+                    <th style="width:90px;">メーカー</th>
+                    <th>所見・備考</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.CleanItems.Any())
+                {
+                    @foreach (var item in Model.CleanItems)
+                    {
+                        <tr>
+                            <td>@item.ManagementNo</td>
+                            <td>@item.Area</td>
+                            <td>@item.Address</td>
+                            <td class="left"><strong>@item.ClientName</strong> 様</td>
+                            <td>@(item.Capacity.HasValue ? item.Capacity + "人" : "-")</td>
+                            <td>@item.Maker</td>
+                            <td class="left">@item.Remarks</td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="7" class="empty">該当なし</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="summary-sub-title" style="--c:#d97706;">2. ブロワ修理・交換・補修が必要な現場 (△) <span class="n">@Model.BlowerFaultItems.Count 件</span></div>
+    <div class="sm-scroll">
+        <table class="summary-table">
+            <thead>
+                <tr>
+                    <th style="width:56px;">管理No.</th>
+                    <th style="width:84px;">地区</th>
+                    <th style="width:84px;">番地</th>
+                    <th>使用者名</th>
+                    <th style="width:54px;">人槽</th>
+                    <th>登録メーカー・型式</th>
+                    <th>所見記載の型番</th>
+                    <th style="width:96px;">対応状況</th>
+                    <th>状態・所見メモ</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.BlowerFaultItems.Any())
+                {
+                    @foreach (var item in Model.BlowerFaultItems)
+                    {
+                        var stage = string.IsNullOrEmpty(item.CaseStage) ? "案件なし" : item.CaseStage;
+                        <tr>
+                            <td>@item.ManagementNo</td>
+                            <td>@item.Area</td>
+                            <td>@item.Address</td>
+                            <td class="left"><strong>@item.ClientName</strong> 様</td>
+                            <td>@(item.Capacity.HasValue ? item.Capacity + "人" : "-")</td>
+                            <td>@(string.IsNullOrWhiteSpace(item.BlowerMakerModel) ? "未登録" : item.BlowerMakerModel)</td>
+                            <td>@(string.IsNullOrWhiteSpace(item.BlowerPartNumber) ? "未記載" : item.BlowerPartNumber)</td>
+                            <td>
+                                @if (isViewer)
+                                {
+                                    <span class="sm-stage" style="background:@StageColor(stage);">@stage</span>
+                                }
+                                else
+                                {
+                                    <a class="sm-stage" href="/Blower" style="background:@StageColor(stage);" title="ブロワー故障の案件を開く">@stage</a>
+                                }
+                            </td>
+                            <td class="left">@item.Remarks</td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="9" class="empty">該当なし</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="summary-sub-title" style="--c:#dc2626;">3. その他装置修繕・異常対応が必要な現場 (△) <span class="n">@Model.OtherRepairItems.Count 件</span></div>
+    <div class="sm-scroll">
+        <table class="summary-table">
+            <thead>
+                <tr>
+                    <th style="width:56px;">管理No.</th>
+                    <th style="width:84px;">地区</th>
+                    <th style="width:84px;">番地</th>
+                    <th>使用者名</th>
+                    <th style="width:54px;">人槽</th>
+                    <th style="width:90px;">メーカー</th>
+                    <th>異常箇所・所見メモ</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model.OtherRepairItems.Any())
+                {
+                    @foreach (var item in Model.OtherRepairItems)
+                    {
+                        <tr>
+                            <td>@item.ManagementNo</td>
+                            <td>@item.Area</td>
+                            <td>@item.Address</td>
+                            <td class="left"><strong>@item.ClientName</strong> 様</td>
+                            <td>@(item.Capacity.HasValue ? item.Capacity + "人" : "-")</td>
+                            <td>@item.Maker</td>
+                            <td class="left">@item.Remarks</td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr><td colspan="7" class="empty">該当なし</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

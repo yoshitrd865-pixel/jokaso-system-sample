@@ -1,0 +1,14 @@
+@model string
+@* 地図の枠。Model が "edit" なら、「いまの場所」ボタンを出す *@
+<div class="dm-box">
+    <div class="dm-bar">
+        <button type="button" class="on" data-layer="std">地図</button>
+        <button type="button" data-layer="photo">航空写真</button>
+        @if (Model == "edit")
+        {
+            <button type="button" class="dm-here">📍 いまの場所</button>
+        }
+    </div>
+    <div id="rqMap" class="dm-map"></div>
+    <div class="dm-msg" id="rqMapMsg">@(Model == "edit" ? "地図を押すと、そこに印が付きます。印は、指で動かせます。" : "")</div>
+</div>

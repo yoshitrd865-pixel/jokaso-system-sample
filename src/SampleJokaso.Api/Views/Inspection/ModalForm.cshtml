@@ -1,0 +1,1108 @@
+@model SampleJokaso.Core.Entities.InspectionInputViewModel
+
+@{
+    Layout = null;
+    var master = ViewBag.Master as SampleJokaso.Core.Entities.JokasoMaster;
+    var targetMonth = ViewBag.TargetMonth ?? DateTime.Now.Month;
+    var targetYear = ViewBag.TargetYear ?? DateTime.Now.Year;
+    var inspectors = (ViewBag.Inspectors as List<string>) is { Count: > 0 } il ? il.ToArray() : new[] { "山田" };
+    var currentInspector = Model.InspectorName ?? (ViewBag.InspectorName as string ?? "山田");
+
+    // 型式マスターに登録された槽名・ベースパターン（未登録の現場は接触ばっ気の既定名にフォールバック）
+    string chamber1Name = (ViewBag.Chamber1Name as string) ?? "嫌気濾床1室";
+    string chamber2Name = (ViewBag.Chamber2Name as string) ?? "嫌気濾床2室";
+    string chamber3Name = (ViewBag.Chamber3Name as string) ?? "接触ばっ気槽";
+    string chamber4Name = (ViewBag.Chamber4Name as string) ?? "沈殿槽";
+    string chamber12Header = (ViewBag.Chamber12Header as string) ?? SampleJokaso.Core.Entities.JokasoModelMaster.ResolveChamber12Header(chamber1Name, chamber2Name);
+    bool isCarrierBase = ViewBag.IsCarrierBase is bool b && b;
+    string chamber5Name = (ViewBag.Chamber5Name as string) ?? SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamber5;
+    string chamber6Name = (ViewBag.Chamber6Name as string) ?? SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamber6;
+
+    // 型式マスターで「使用する」にした行（1〜6行目）のみ描画し、使用しない行は詰めて表示する
+    bool[] en = ViewBag.ChamberEnabled as bool[] ?? SampleJokaso.Core.Entities.JokasoModelMaster.DefaultChamberEnabled;
+
+    // 槽名に「処理水槽」「沈殿槽」を含む槽3・5・6は〔各槽の点検〕を専用項目（沈殿汚泥・スカム返送）に切り替える（槽4は元から同項目）
+    // 槽3〜6の〔各槽の点検〕の項目の種類（型式で選んだ種類 → 槽名 → ベース。InspectionController で決める）
+    string lay3 = (ViewBag.Layout3 as string) ?? SampleJokaso.Core.Entities.ChamberKinds.Resolve(3, chamber3Name, null, isCarrierBase);
+    string lay4 = (ViewBag.Layout4 as string) ?? SampleJokaso.Core.Entities.ChamberKinds.Resolve(4, chamber4Name, null, isCarrierBase);
+    string lay5 = (ViewBag.Layout5 as string) ?? SampleJokaso.Core.Entities.ChamberKinds.Resolve(5, chamber5Name, null, isCarrierBase);
+    string lay6 = (ViewBag.Layout6 as string) ?? SampleJokaso.Core.Entities.ChamberKinds.Resolve(6, chamber6Name, null, isCarrierBase);
+    bool isSed3 = lay3 == SampleJokaso.Core.Entities.ChamberKinds.Sediment;
+
+    // 槽5・槽6（追加槽）の入力値
+    var extraRows = new[]
+    {
+        new { N = 5, Name = chamber5Name, Enabled = en[4], IsSed = lay5 == SampleJokaso.Core.Entities.ChamberKinds.Sediment, Appearance = Model.Ch5_Appearance, Odor = Model.Ch5_Odor, Clarity = Model.Ch5_Clarity, Temp = Model.Ch5_Temp, PH = Model.Ch5_pH, DO = Model.Ch5_DO, Scum = Model.Ch5_Scum, Sludge = Model.Ch5_Sludge, Cleaning = Model.Ch5_Cleaning, ScumReturn = Model.Ch5_ScumReturn },
+        new { N = 6, Name = chamber6Name, Enabled = en[5], IsSed = lay6 == SampleJokaso.Core.Entities.ChamberKinds.Sediment, Appearance = Model.Ch6_Appearance, Odor = Model.Ch6_Odor, Clarity = Model.Ch6_Clarity, Temp = Model.Ch6_Temp, PH = Model.Ch6_pH, DO = Model.Ch6_DO, Scum = Model.Ch6_Scum, Sludge = Model.Ch6_Sludge, Cleaning = Model.Ch6_Cleaning, ScumReturn = Model.Ch6_ScumReturn }
+    };
+
+    // ブロワー補修部品：選択肢（ダイヤフラム・Vベルト・ピストン）以外の保存値は「その他（手入力）」として表示する
+    var bpOptions = SampleJokaso.Core.Entities.InspectionInputViewModel.BlowerPartsOptions;
+    string bpName = (Model.Blower_PartsName ?? "").Trim();
+    bool bpIsOther = bpName.Length > 0 && !bpOptions.Contains(bpName);
+
+    // 型式マスターで循環移送量を「使用しない」にした場合は行を描画しない（PDF はハイフン表示）
+    bool recircEnabled = ViewBag.RecircEnabled is bool rb ? rb : true;
+    bool rawPumpEnabled = ViewBag.RawPumpEnabled is bool rp ? rp : true;
+    bool outPumpEnabled = ViewBag.OutPumpEnabled is bool op ? op : true;
+
+    string ChkIn(string? val, string target, string[] valid) {
+        var v = valid.Contains(val ?? "") ? val : valid[0];
+        return v == target ? "checked" : "";
+    }
+
+    string Chk(string? val, string target, bool isDefault = false) {
+        if (string.IsNullOrEmpty(val)) return isDefault ? "checked" : "";
+        return val == target ? "checked" : "";
+    }
+
+    // 総合判定は複数選択（チェックボックス）のため、カンマ区切りで保存された値のいずれかに一致すれば選択状態にする
+    string ChkMulti(string? val, string target, bool isDefault = false) {
+        if (string.IsNullOrEmpty(val)) return isDefault ? "checked" : "";
+        return val.Split(',').Select(s => s.Trim()).Contains(target) ? "checked" : "";
+    }
+
+}
+
+<style>
+    #inspectionInputModal > .modal-box {
+        width: min(96vw, 700px) !important;
+        max-width: 700px !important;
+    }
+    #inspectionInputModal #inputModalContent {
+        min-width: 0;
+        padding: 8px 10px 16px !important;
+        overflow-x: clip !important;
+    }
+
+    /* ブラウザ標準の数値入力矢印（▲▼）を消去 */
+    input[type="number"]::-webkit-outer-spin-button,
+    input[type="number"]::-webkit-inner-spin-button {
+        -webkit-appearance: none !important;
+        margin: 0 !important;
+    }
+    input[type="number"] {
+        -moz-appearance: textfield !important;
+    }
+
+    .report-wrap, .report-wrap * {
+        box-sizing: border-box !important;
+    }
+
+    .report-wrap {
+        width: 100%;
+        min-width: 0;
+        font-family: "Hiragino Kaku Gothic ProN", "Meiryo", -apple-system, sans-serif;
+        color: #000;
+        font-size: 0.75rem;
+    }
+    .report-wrap form {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .report-table {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        margin-bottom: 0.4rem;
+        table-layout: fixed !important;
+        background-color: #fff;
+        /* 角丸：collapse表は border-radius が効かないため、separate表＋内側outlineで外枠を描き、clip-pathで角を切る */
+        border: none !important;
+        border-collapse: separate !important;
+        border-spacing: 0 !important;
+        border-radius: 8px;
+        outline: 1.5px solid #000;
+        outline-offset: -1.5px;
+        clip-path: inset(0 round 8px);
+    }
+    .water-quality-table {
+        width: 640px !important;
+        margin-right: auto;
+    }
+    .compact-report-table,
+    .summary-card,
+    .compact-form-action,
+    .compact-form-header {
+        width: 640px !important;
+        max-width: 100% !important;
+    }
+    .company-info {
+        line-height: 1.45;
+        font-size: 0.76rem;
+    }
+    /* お客様名：報告書で一番目立つように大きく */
+    .customer-name {
+        font-size: 1.8rem !important;
+        line-height: 1.25;
+        font-weight: 800;
+    }
+    .company-date {
+        text-align: right;
+        margin-bottom: 4px;
+    }
+    .company-name {
+        font-size: 1.1rem;
+    }
+    .report-table th, .report-table td {
+        border: 0 solid #000 !important;
+        border-right-width: 1px !important;
+        border-bottom-width: 1px !important;
+        padding: 2px 1px !important;
+        vertical-align: middle !important;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        min-width: 0;
+        font-size: 0.72rem !important;
+    }
+
+    /* 「📷 カメラで入力 (β)」ボタン：〔水質状況〕枠の右上に1つだけ配置し、
+       1枚の撮影から複数欄（pH・水温・DO等）へ一括入力する */
+    .btn-ocr-bulk {
+        padding: 3px 9px; font-size: 0.68rem; font-weight: bold; border: none; border-radius: 4px;
+        background: #0284c7; color: #fff; cursor: pointer; white-space: nowrap;
+    }
+    .btn-ocr-bulk:disabled { opacity: 0.6; cursor: wait; }
+    .ocr-bulk-status {
+        font-size: 0.62rem; margin-top: 2px; max-width: 260px; text-align: right; line-height: 1.3;
+    }
+    .ocr-bulk-status.ocr-bulk-ok { color: #15803d; }
+    .ocr-bulk-status.ocr-bulk-error { color: #b91c1c; }
+    /* OCR認識結果を自動入力した直後、どの欄に入ったか一目でわかるよう一瞬ハイライトする */
+    .ocr-filled { background-color: #fef08a !important; transition: background-color 0.3s ease; }
+
+    /* 「📸 解析結果を確認」ボタン：撮影・解析が完了すると📷ボタンの横に控えめに表示され、
+       タップすると撮影した元画像と結果をいつでも見返せる（再撮影も可能） */
+    .btn-ocr-review {
+        padding: 3px 8px; font-size: 0.6rem; font-weight: bold; border: 1px solid #93c5fd; border-radius: 4px;
+        background: #eff6ff; color: #1d4ed8; cursor: pointer; white-space: normal; margin-left: 4px;
+        max-width: 220px; vertical-align: top;
+    }
+    .ocr-review-overlay {
+        position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); z-index: 1100;
+        display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .ocr-review-box {
+        background: #fff; border-radius: 12px; padding: 14px; max-width: 420px; width: 100%;
+        max-height: 85vh; overflow-y: auto; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
+    }
+    .ocr-review-header {
+        display: flex; justify-content: space-between; align-items: center;
+        font-weight: bold; font-size: 0.8rem; margin-bottom: 8px;
+    }
+    .ocr-review-close { border: none; background: transparent; font-size: 1rem; cursor: pointer; line-height: 1; }
+    .ocr-review-image { width: 100%; border-radius: 6px; border: 1px solid #cbd5e1; margin-bottom: 8px; display: block; }
+    .ocr-review-summary { font-size: 0.8rem; font-weight: bold; text-align: center; margin-bottom: 10px; color: #0f172a; }
+    .ocr-review-actions { display: flex; gap: 8px; justify-content: center; }
+    .btn-ocr-review-secondary {
+        padding: 3px 12px; font-size: 0.7rem; border: 1px solid #cbd5e1; border-radius: 4px;
+        background: #fff; cursor: pointer;
+    }
+
+    .report-th-bg {
+        background-color: #f2f2f2 !important;
+        font-weight: bold;
+    }
+
+    .cell-input {
+        border: none !important;
+        background: transparent !important;
+        text-align: center !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        font-size: 0.72rem !important;
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+
+    .unit-input-wrap {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        width: 100% !important;
+        padding: 0 2px !important;
+    }
+    .unit-input-wrap .cell-input {
+        text-align: right !important;
+        flex: 1 !important;
+        min-width: 0 !important;
+    }
+    .unit-input-wrap .unit-label {
+        font-size: 0.68rem !important;
+        color: #333 !important;
+        margin-left: 1px !important;
+        white-space: nowrap !important;
+    }
+
+    /* 現場で入力頻度が高い「水温」「pH」「DO」：タップ・入力しやすいよう拡大して目立たせる */
+    .key-input {
+        min-height: 26px !important;
+        font-size: 0.95rem !important;
+        font-weight: 700 !important;
+        background: #fffbe6 !important;
+        border-radius: 2px !important;
+    }
+    .unit-input-wrap:has(.key-input) {
+        background: #fffbe6 !important;
+        border-radius: 2px !important;
+    }
+    td:has(> .key-input) {
+        background: #fffbe6 !important;
+    }
+
+    /* 「〃（同上）」既定値：沈殿槽より下の槽（槽5・槽6・消毒槽）の水温・pH。タップで消え、空のまま確定すると「〃」に戻る */
+    .ditto-input {
+        text-align: center !important;
+        color: #000 !important;
+    }
+    .ditto-input.is-ditto {
+        color: #777 !important;
+        font-weight: 400 !important;
+    }
+
+    .input-line {
+        border: none !important;
+        border-bottom: 1px solid #000 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        text-align: center !important;
+        padding: 0 1px !important;
+        font-size: 0.72rem !important;
+        display: inline-block !important;
+    }
+
+    .chip-group {
+        display: inline-flex;
+        gap: 2px;
+        vertical-align: middle;
+        flex-wrap: nowrap !important;
+    }
+    .chip-group .btn-check { display: none; }
+    .chip-group label {
+        padding: 2px 6px !important;
+        font-size: 0.8rem !important;
+        font-weight: bold;
+        border: 1px solid #6c757d;
+        border-radius: 4px;
+        background-color: #fff;
+        color: #333;
+        cursor: pointer;
+        line-height: 1.1;
+        margin: 0 !important;
+    }
+    .chip-group .btn-check:checked + label.btn-ok { background-color: #198754; color: #fff; border-color: #198754; }
+    .chip-group .btn-check:checked + label.btn-warn { background-color: #ffc107; color: #000; border-color: #ffc107; }
+    .chip-group .btn-check:checked + label.btn-ng { background-color: #dc3545; color: #fff; border-color: #dc3545; }
+    .chip-group .btn-check:checked + label.btn-info { background-color: #0d6efd; color: #fff; border-color: #0d6efd; }
+    /* ブロワー補修部品：タップしやすいよう大きめのチップにし、「その他」選択時のみ手入力欄を表示する */
+    .bp-parts-line { flex-basis: 100%; }
+    .chip-group.chip-tap { flex-wrap: wrap !important; gap: 3px; }
+    .chip-group.chip-tap label { padding: 4px 9px !important; font-size: 0.85rem !important; border-radius: 5px; }
+    .chip-group .bp-other-input { display: none !important; }
+    .chip-group .bp-other-radio:checked ~ .bp-other-input { display: inline-block !important; }
+
+    .flex-controls {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 2px 6px !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+        font-size: 0.72rem !important;
+    }
+    .compact-report-table .flex-controls {
+        width: 100%;
+        justify-content: space-around !important;
+        gap: 4px 12px !important;
+        padding: 1px 4px;
+    }
+
+    /* 総合判定のチェックボックス：タップしやすいよう大きめにする */
+    .summary-card label.fw-bold {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.85rem;
+        padding: 4px 6px;
+        cursor: pointer;
+    }
+    .summary-card input[type="checkbox"] {
+        width: 1.6rem;
+        height: 1.6rem;
+        margin: 0;
+        accent-color: #2563eb;
+        flex-shrink: 0;
+    }
+    .summary-card {
+        border: 1.5px solid #000 !important;
+        border-radius: 8px;
+        padding: 4px 6px;
+        background-color: #fff;
+        margin-bottom: 0.4rem;
+        position: relative;
+    }
+
+    /* 保存・印刷ボタン：拡大縮小(zoom)を打ち消し、画面上で常に大きく押しやすいサイズにする（--z は fitInspectionReport が設定） */
+    .compact-form-action { gap: calc(10px / var(--z, 1)) !important; }
+    .compact-form-action .btn {
+        min-height: calc(56px / var(--z, 1));
+        font-size: calc(18px / var(--z, 1)) !important;
+        border-radius: calc(12px / var(--z, 1));
+        box-shadow: 0 calc(2px / var(--z, 1)) 0 rgba(15, 23, 42, 0.25);
+    }
+
+    /* タブレット・PC幅：報告書は設計幅640pxで組み、拡大率とモーダル幅（--rpt-w）は
+       Index.cshtml の fitInspectionReport() が画面に合わせて設定する */
+    @@media (min-width: 701px) {
+        #inspectionInputModal > .modal-box {
+            width: var(--rpt-w, min(96vw, 700px)) !important;
+            max-width: var(--rpt-w, 700px) !important;
+            max-height: 97dvh !important;
+        }
+        .report-wrap {
+            width: 640px !important;
+        }
+    }
+
+    /* スマホ幅：モーダルを全画面にし、報告書は設計幅（640px）のまま組んで画面幅に合わせて縮小表示する
+       （縮小率は Index.cshtml の fitInspectionReport() が .report-wrap の zoom に設定）。
+       これにより表の列が窮屈にならず、右端の見切れや文字の欠けがなくなる */
+    @@media (max-width: 700px) {
+        /* 用紙（A4）のように、角丸のカードが内容の高さでちょうど終わる形にする */
+        #inspectionInputModal > .modal-box {
+            width: calc(100vw - 12px) !important;
+            max-width: calc(100vw - 12px) !important;
+            height: auto !important;
+            max-height: calc(100dvh - 12px) !important;
+            border-radius: 14px !important;
+            padding: 8px 6px !important;
+        }
+        #inspectionInputModal #inputModalContent {
+            padding: 2px 0 8px !important;
+        }
+        .report-wrap {
+            width: 640px !important;
+        }
+    }
+</style>
+
+<div class="report-wrap">
+    <form id="modalInspectionForm" onsubmit="submitModalInspectionForm(event)">
+        <input type="hidden" name="JokasoMasterId" value="@(master?.Id ?? Model.JokasoMasterId)" />
+        <input type="hidden" name="TargetYear" value="@targetYear" />
+        <input type="hidden" name="TargetMonth" value="@targetMonth" />
+        @* 同時保存の見張り：開いたときの保存の回数と、この画面のしるし（InspectionSaveGuard） *@
+        <input type="hidden" name="SaveVersion" value="@(Model.SaveVersion ?? 0)" />
+        <input type="hidden" name="SaveToken" value="@Model.SaveToken" />
+
+        <!-- ヘッダー部 -->
+        <div class="position-relative text-center mb-2 compact-form-header">
+            <h2 class="h6 fw-bold d-inline-block border-bottom border-2 border-dark pb-1 mb-0">合併処理浄化槽維持管理報告書</h2>
+        </div>
+
+        @if (Model.PrevCleaningDate.HasValue)
+        {
+            // 前回の点検で清掃指示が出ていて、まだ回収されていない：次の点検で、その結果を必ず記録する
+            var pd = Model.PrevCleaningDate.Value;
+            var fu = Model.CleaningFollowUp;
+            <div id="cleanFollowUp" style="border:2px solid #f59e0b; background:#fffbeb; border-radius:10px; padding:8px 12px; margin-bottom:8px; font-size:0.95rem;">
+                <div class="fw-bold mb-1">🧹 前回（@(pd.Month)月@(pd.Day)日）に清掃指示が出ています。清掃の状況を選んでください。</div>
+                <label class="d-block py-1">
+                    <input type="radio" name="CleaningFollowUp" value="SealConfirmed" @(fu == "SealConfirmed" ? "checked" : "") onchange="inspOnFollowUpChange(this)" />
+                    清掃済（シールを確認）　シールの日付：
+                    <input type="date" name="CleaningSealSeen" value="@Model.CleaningSealSeen" onfocus="var r = this.closest('label').querySelector('input[type=radio]'); r.checked = true; inspOnFollowUpChange(r)" />
+                </label>
+                <label class="d-block py-1">
+                    <input type="radio" name="CleaningFollowUp" value="JudgedDone" @(fu == "JudgedDone" ? "checked" : "") onchange="inspOnFollowUpChange(this)" />
+                    清掃済（シールなし・槽の状態から判断）
+                </label>
+                <label class="d-block py-1">
+                    <input type="radio" name="CleaningFollowUp" value="Reissue" @(fu == "Reissue" ? "checked" : "") onchange="inspOnFollowUpChange(this)" />
+                    未清掃・追いついていない・疑わしい（もう一度、清掃指示を出す）
+                </label>
+            </div>
+        }
+
+        <div class="row g-2 mb-2 align-items-end compact-form-header" style="font-size: 0.72rem;">
+            <div class="col-7">
+                <div class="fw-bold border-bottom border-dark pb-1 mb-1 customer-name">
+                    @(master?.ClientName ?? "見本 一郎") 様
+                </div>
+                <div>
+                    <div>浄化槽名：@(ViewBag.JokasoName as string)</div>
+                    <div>@* PDF と同じく「その他」は採用ベースパターン側に ■ を付ける *@処理方式：@(isCarrierBase ? "☐" : "■") 接触ばっ気 @(isCarrierBase ? "■" : "☐") 担体流動生物ろ過 ☐ その他(  )</div>
+                    <div>処理能力：@(ViewBag.BodText as string ?? "BOD : 20mg/ℓ")</div>
+                </div>
+            </div>
+            <div class="col-5 text-start company-info">
+                <div class="company-date">
+                    <input name="InspectionDate" type="date" class="form-control form-control-sm d-inline-block w-auto border-dark fw-bold p-0 px-1" style="font-size: 0.9rem;" value="@(Model.InspectionDate == default ? DateTime.Now.ToString("yyyy-MM-dd") : Model.InspectionDate.ToString("yyyy-MM-dd"))" max="@DateTime.Today.ToString("yyyy-MM-dd")" required />
+                </div>
+                <div class="fw-bold company-name">サンプル環境 株式会社</div>
+                <div>〒000-0000 サンプル県サンプル郡サンプル村1-2-3</div>
+                <div>TEL 000-000-0000 FAX 000-000-0000</div>
+                <div>○○県知事登録(00)第000号</div>
+            </div>
+        </div>
+
+        <!-- 〔1. 水質状況〕 -->
+        <div class="d-flex justify-content-between align-items-start mb-1">
+            <div class="fw-bold" style="font-size: 0.72rem;">〔水質状況〕</div>
+            <div class="text-end">
+                <button type="button" id="ocrBulkCaptureBtn" class="btn-ocr-bulk" onclick="ocrCaptureBulkFill(this)">📷 カメラで入力 (β)</button>
+                <button type="button" id="ocrReviewBtn" class="btn-ocr-review" style="display:none;" onclick="openOcrReviewModal()"></button>
+                <div id="ocrBulkStatus" class="ocr-bulk-status"></div>
+            </div>
+        </div>
+        <table class="report-table water-quality-table">
+            <colgroup>
+                <col style="width: 16%;">
+                <col style="width: 11%;">
+                <col style="width: 17%;">
+                <col style="width: 11%;">
+                <col style="width: 11%;">
+                <col style="width: 11%;">
+                <col style="width: 11%;">
+                <col style="width: 12%;">
+            </colgroup>
+            <thead>
+                <tr class="report-th-bg">
+                    <th>槽 / 項目</th>
+                    <th>外観</th>
+                    <th>臭気</th>
+                    <th>透視度</th>
+                    <th>水温</th>
+                    <th>pH</th>
+                    <th>DO</th>
+                    <th>残留塩素</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (en[0])
+                {
+                    <tr>
+                        <td class="report-th-bg">@chamber1Name</td>
+                        <td><input type="text" class="cell-input" name="An1_Appearance" value="@(Model.An1_Appearance ?? "白濁色")" /></td>
+                        <td>
+                            <div class="chip-group">
+                                <input type="radio" class="btn-check" name="An1_Odor" id="m_an1_o1" value="無" @Chk(Model.An1_Odor, "無")><label for="m_an1_o1" class="btn-ok">無</label>
+                                <input type="radio" class="btn-check" name="An1_Odor" id="m_an1_o2" value="微" @Chk(Model.An1_Odor, "微", true)><label for="m_an1_o2" class="btn-warn">微</label>
+                                <input type="radio" class="btn-check" name="An1_Odor" id="m_an1_o3" value="有" @Chk(Model.An1_Odor, "有")><label for="m_an1_o3" class="btn-ng">有</label>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input ditto-input @(Model.An1_Clarity == "〃" ? "is-ditto" : "")" name="An1_Clarity" value="@Model.An1_Clarity" data-wq-col="clarity" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">cm</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.An1_Temp == "〃" ? "is-ditto" : "")" name="An1_Temp" value="@Model.An1_Temp" data-wq-col="temp" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">℃</span>
+                            </div>
+                        </td>
+                        <td><input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.An1_pH == "〃" ? "is-ditto" : "")" name="An1_pH" value="@Model.An1_pH" data-wq-col="ph" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" /></td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="number" step="0.1" class="cell-input key-input" name="An1_DO" value="@Model.An1_DO" />
+                                <span class="unit-label">mg/l</span>
+                            </div>
+                        </td>
+                        <td class="bg-light">-</td>
+                    </tr>
+                }
+                @if (en[1])
+                {
+                    <tr>
+                        <td class="report-th-bg">@chamber2Name</td>
+                        <td><input type="text" class="cell-input" name="An2_Appearance" value="@(Model.An2_Appearance ?? "白濁色")" /></td>
+                        <td>
+                            <div class="chip-group">
+                                <input type="radio" class="btn-check" name="An2_Odor" id="m_an2_o1" value="無" @Chk(Model.An2_Odor, "無")><label for="m_an2_o1" class="btn-ok">無</label>
+                                <input type="radio" class="btn-check" name="An2_Odor" id="m_an2_o2" value="微" @Chk(Model.An2_Odor, "微", true)><label for="m_an2_o2" class="btn-warn">微</label>
+                                <input type="radio" class="btn-check" name="An2_Odor" id="m_an2_o3" value="有" @Chk(Model.An2_Odor, "有")><label for="m_an2_o3" class="btn-ng">有</label>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input ditto-input @(Model.An2_Clarity == "〃" ? "is-ditto" : "")" name="An2_Clarity" value="@Model.An2_Clarity" data-wq-col="clarity" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">cm</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.An2_Temp == "〃" ? "is-ditto" : "")" name="An2_Temp" value="@Model.An2_Temp" data-wq-col="temp" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">℃</span>
+                            </div>
+                        </td>
+                        <td><input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.An2_pH == "〃" ? "is-ditto" : "")" name="An2_pH" value="@Model.An2_pH" data-wq-col="ph" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" /></td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="number" step="0.1" class="cell-input key-input" name="An2_DO" value="@Model.An2_DO" />
+                                <span class="unit-label">mg/l</span>
+                            </div>
+                        </td>
+                        <td class="bg-light">-</td>
+                    </tr>
+                }
+                @if (en[2])
+                {
+                    <tr>
+                        <td class="report-th-bg">@chamber3Name</td>
+                        <td><input type="text" class="cell-input" name="Aero_Appearance" value="@(Model.Aero_Appearance ?? "無色")" /></td>
+                        <td>
+                            <div class="chip-group">
+                                <input type="radio" class="btn-check" name="Aero_Odor" id="m_aero_o1" value="無" @Chk(Model.Aero_Odor, "無", true)><label for="m_aero_o1" class="btn-ok">無</label>
+                                <input type="radio" class="btn-check" name="Aero_Odor" id="m_aero_o2" value="微" @Chk(Model.Aero_Odor, "微")><label for="m_aero_o2" class="btn-warn">微</label>
+                                <input type="radio" class="btn-check" name="Aero_Odor" id="m_aero_o3" value="有" @Chk(Model.Aero_Odor, "有")><label for="m_aero_o3" class="btn-ng">有</label>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input ditto-input @(Model.Aero_Clarity == "〃" ? "is-ditto" : "")" name="Aero_Clarity" value="@Model.Aero_Clarity" data-wq-col="clarity" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">cm</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.Aero_Temp == "〃" ? "is-ditto" : "")" name="Aero_Temp" value="@Model.Aero_Temp" data-wq-col="temp" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">℃</span>
+                            </div>
+                        </td>
+                        <td><input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.Aero_pH == "〃" ? "is-ditto" : "")" name="Aero_pH" value="@Model.Aero_pH" data-wq-col="ph" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" /></td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="number" step="0.1" class="cell-input key-input" name="Aero_DO" value="@Model.Aero_DO" />
+                                <span class="unit-label">mg/l</span>
+                            </div>
+                        </td>
+                        <td class="bg-light">-</td>
+                    </tr>
+                }
+                @if (en[3])
+                {
+                    <tr>
+                        <td class="report-th-bg">@chamber4Name</td>
+                        <td><input type="text" class="cell-input" name="Sed_Appearance" value="@(Model.Sed_Appearance ?? "無色")" /></td>
+                        <td>
+                            <div class="chip-group">
+                                <input type="radio" class="btn-check" name="Sed_Odor" id="m_sed_o1" value="無" @Chk(Model.Sed_Odor, "無", true)><label for="m_sed_o1" class="btn-ok">無</label>
+                                <input type="radio" class="btn-check" name="Sed_Odor" id="m_sed_o2" value="微" @Chk(Model.Sed_Odor, "微")><label for="m_sed_o2" class="btn-warn">微</label>
+                                <input type="radio" class="btn-check" name="Sed_Odor" id="m_sed_o3" value="有" @Chk(Model.Sed_Odor, "有")><label for="m_sed_o3" class="btn-ng">有</label>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input ditto-input @(Model.Sed_Clarity == "〃" ? "is-ditto" : "")" name="Sed_Clarity" value="@Model.Sed_Clarity" data-wq-col="clarity" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">cm</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.Sed_Temp == "〃" ? "is-ditto" : "")" name="Sed_Temp" value="@Model.Sed_Temp" data-wq-col="temp" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">℃</span>
+                            </div>
+                        </td>
+                        <td><input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.Sed_pH == "〃" ? "is-ditto" : "")" name="Sed_pH" value="@Model.Sed_pH" data-wq-col="ph" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" /></td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="number" step="0.1" class="cell-input key-input" name="Sed_DO" value="@Model.Sed_DO" />
+                                <span class="unit-label">mg/l</span>
+                            </div>
+                        </td>
+                        <td class="bg-light">-</td>
+                    </tr>
+                }
+                @foreach (var ex in extraRows.Where(x => x.Enabled))
+                {
+                    <tr>
+                        <td class="report-th-bg">@ex.Name</td>
+                        <td><input type="text" class="cell-input" name="Ch@(ex.N)_Appearance" value="@(ex.Appearance ?? "無色")" /></td>
+                        <td>
+                            <div class="chip-group">
+                                <input type="radio" class="btn-check" name="Ch@(ex.N)_Odor" id="m_ch@(ex.N)_o1" value="無" @Chk(ex.Odor, "無", true)><label for="m_ch@(ex.N)_o1" class="btn-ok">無</label>
+                                <input type="radio" class="btn-check" name="Ch@(ex.N)_Odor" id="m_ch@(ex.N)_o2" value="微" @Chk(ex.Odor, "微")><label for="m_ch@(ex.N)_o2" class="btn-warn">微</label>
+                                <input type="radio" class="btn-check" name="Ch@(ex.N)_Odor" id="m_ch@(ex.N)_o3" value="有" @Chk(ex.Odor, "有")><label for="m_ch@(ex.N)_o3" class="btn-ng">有</label>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input ditto-input @(ex.Clarity == "〃" ? "is-ditto" : "")" name="Ch@(ex.N)_Clarity" value="@ex.Clarity" data-wq-col="clarity" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">cm</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(ex.Temp == "〃" ? "is-ditto" : "")" name="Ch@(ex.N)_Temp" value="@ex.Temp" data-wq-col="temp" onfocus="dittoFocus(this)" onblur="dittoBlur(this)" onchange="cascadeDitto(this)" />
+                                <span class="unit-label">℃</span>
+                            </div>
+                        </td>
+                        <td><input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(ex.PH == "〃" ? "is-ditto" : "")" name="Ch@(ex.N)_pH" value="@ex.PH" data-wq-col="ph" onfocus="dittoFocus(this)" onblur="dittoBlur(this)" onchange="cascadeDitto(this)" /></td>
+                        <td>
+                            <div class="unit-input-wrap">
+                                <input type="number" step="0.1" class="cell-input key-input" name="Ch@(ex.N)_DO" value="@ex.DO" />
+                                <span class="unit-label">mg/l</span>
+                            </div>
+                        </td>
+                        <td class="bg-light">-</td>
+                    </tr>
+                }
+                <tr>
+                    <td class="report-th-bg">消毒槽</td>
+                    <td><input type="text" class="cell-input" name="Dis_Appearance" value="@(Model.Dis_Appearance ?? "無色")" /></td>
+                    <td class="bg-light">-</td>
+                    <td>
+                        <div class="unit-input-wrap">
+                            <input type="text" inputmode="decimal" class="cell-input ditto-input @(Model.Dis_Clarity == "〃" ? "is-ditto" : "")" name="Dis_Clarity" value="@(Model.Dis_Clarity ?? "50")" data-wq-col="clarity" onfocus="dittoFocus(this)" onchange="cascadeDitto(this)" />
+                            <span class="unit-label">cm</span>
+                        </div>
+                    </td>
+                    <td>
+                        <div class="unit-input-wrap">
+                            <input type="text" inputmode="decimal" class="cell-input key-input ditto-input @(Model.Dis_Temp == "〃" ? "is-ditto" : "")" name="Dis_Temp" value="@Model.Dis_Temp" data-wq-col="temp" onfocus="dittoFocus(this)" onblur="dittoBlur(this)" onchange="cascadeDitto(this)" />
+                            <span class="unit-label">℃</span>
+                        </div>
+                    </td>
+                    <td class="bg-light">-</td>
+                    <td class="bg-light">-</td>
+                    <td>
+                        <div class="unit-input-wrap">
+                            <input type="text" class="cell-input" name="Dis_Cl" value="@(Model.Dis_Cl ?? "0.1")" />
+                            <span class="unit-label">mg/l</span>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+
+        <!-- 〔2. 各槽の点検〕 -->
+        <div class="fw-bold mb-1" style="font-size: 0.72rem;">〔各槽の点検〕</div>
+        <table class="report-table compact-report-table">
+            <colgroup>
+                <col style="width: 16%;">
+                <col style="width: 8%;">
+                <col style="width: 48%;">
+                <col style="width: 28%;">
+            </colgroup>
+            <tbody>
+                @{
+                    // 槽1・2が既定名（嫌気濾床1室・2室）や「沈殿分離槽1室・2室」のように共通名なら統合表示（PDF と同じ）、
+                    // 名称が異なるカスタム槽名の場合、またはどちらか一方のみ使用する場合は個別表示（使用する行のみ）
+                    bool hasCustomChamberNames = !(en[0] && en[1] && SampleJokaso.Core.Entities.JokasoModelMaster.IsChamber12Merged(chamber1Name, chamber2Name));
+                }
+                
+                @if (hasCustomChamberNames)
+                {
+                    <!-- カスタム槽名の場合：第1室を個別表示 -->
+                    if (en[0])
+                    {
+                        <tr>
+                            <th class="report-th-bg">@chamber1Name</th>
+                            <td class="report-th-bg">第1室</td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>スカム:</span>
+                                <div class="chip-group me-1">
+                                    <input type="radio" class="btn-check" name="An1_Scum" id="m_an1_s1" value="無" @Chk(Model.An1_Scum, "無", true)><label for="m_an1_s1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An1_Scum" id="m_an1_s2" value="少" @Chk(Model.An1_Scum, "少")><label for="m_an1_s2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An1_Scum" id="m_an1_s3" value="多" @Chk(Model.An1_Scum, "多")><label for="m_an1_s3" class="btn-ng">多</label>
+                                </div>
+                                <span>沈殿汚泥:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An1_Sludge" id="m_an1_sl1" value="無" @Chk(Model.An1_Sludge, "無")><label for="m_an1_sl1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An1_Sludge" id="m_an1_sl2" value="少" @Chk(Model.An1_Sludge, "少", true)><label for="m_an1_sl2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An1_Sludge" id="m_an1_sl3" value="多" @Chk(Model.An1_Sludge, "多")><label for="m_an1_sl3" class="btn-ng">多</label>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>清掃:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An1_Cleaning" id="m_an1_c1" value="不要" @Chk(Model.An1_Cleaning, "不要", true) onchange="inspOnCleaningChange(this.form)"><label for="m_an1_c1" class="btn-ok">不要</label>
+                                    <input type="radio" class="btn-check" name="An1_Cleaning" id="m_an1_c2" value="要" @Chk(Model.An1_Cleaning, "要") onchange="inspOnCleaningChange(this.form)"><label for="m_an1_c2" class="btn-warn">要</label>
+                                    <input type="radio" class="btn-check" name="An1_Cleaning" id="m_an1_c3" value="実施" @Chk(Model.An1_Cleaning, "実施") onchange="inspOnCleaningChange(this.form)"><label for="m_an1_c3" class="btn-info">実施</label>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                    }
+                    if (en[1])
+                    {
+                    <tr>
+                        <th class="report-th-bg">@chamber2Name</th>
+                        <td class="report-th-bg">第2室</td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>スカム:</span>
+                                <div class="chip-group me-1">
+                                    <input type="radio" class="btn-check" name="An2_Scum" id="m_an2_s1" value="無" @Chk(Model.An2_Scum, "無", true)><label for="m_an2_s1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An2_Scum" id="m_an2_s2" value="少" @Chk(Model.An2_Scum, "少")><label for="m_an2_s2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An2_Scum" id="m_an2_s3" value="多" @Chk(Model.An2_Scum, "多")><label for="m_an2_s3" class="btn-ng">多</label>
+                                </div>
+                                <span>沈殿汚泥:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An2_Sludge" id="m_an2_sl1" value="無" @Chk(Model.An2_Sludge, "無")><label for="m_an2_sl1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An2_Sludge" id="m_an2_sl2" value="少" @Chk(Model.An2_Sludge, "少", true)><label for="m_an2_sl2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An2_Sludge" id="m_an2_sl3" value="多" @Chk(Model.An2_Sludge, "多")><label for="m_an2_sl3" class="btn-ng">多</label>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>清掃:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An2_Cleaning" id="m_an2_c1" value="不要" @Chk(Model.An2_Cleaning, "不要", true) onchange="inspOnCleaningChange(this.form)"><label for="m_an2_c1" class="btn-ok">不要</label>
+                                    <input type="radio" class="btn-check" name="An2_Cleaning" id="m_an2_c2" value="要" @Chk(Model.An2_Cleaning, "要") onchange="inspOnCleaningChange(this.form)"><label for="m_an2_c2" class="btn-warn">要</label>
+                                    <input type="radio" class="btn-check" name="An2_Cleaning" id="m_an2_c3" value="実施" @Chk(Model.An2_Cleaning, "実施") onchange="inspOnCleaningChange(this.form)"><label for="m_an2_c3" class="btn-info">実施</label>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                    }
+                }
+                else
+                {
+                    <!-- デフォルト槽名の場合：従来の統合表示 -->
+                    <tr>
+                        <th rowspan="2" class="report-th-bg">@chamber12Header</th>
+                        <td class="report-th-bg">第1室</td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>スカム:</span>
+                                <div class="chip-group me-1">
+                                    <input type="radio" class="btn-check" name="An1_Scum" id="m_an1_s1" value="無" @Chk(Model.An1_Scum, "無", true)><label for="m_an1_s1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An1_Scum" id="m_an1_s2" value="少" @Chk(Model.An1_Scum, "少")><label for="m_an1_s2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An1_Scum" id="m_an1_s3" value="多" @Chk(Model.An1_Scum, "多")><label for="m_an1_s3" class="btn-ng">多</label>
+                                </div>
+                                <span>沈殿汚泥:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An1_Sludge" id="m_an1_sl1" value="無" @Chk(Model.An1_Sludge, "無")><label for="m_an1_sl1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An1_Sludge" id="m_an1_sl2" value="少" @Chk(Model.An1_Sludge, "少", true)><label for="m_an1_sl2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An1_Sludge" id="m_an1_sl3" value="多" @Chk(Model.An1_Sludge, "多")><label for="m_an1_sl3" class="btn-ng">多</label>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>清掃:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An1_Cleaning" id="m_an1_c1" value="不要" @Chk(Model.An1_Cleaning, "不要", true) onchange="inspOnCleaningChange(this.form)"><label for="m_an1_c1" class="btn-ok">不要</label>
+                                    <input type="radio" class="btn-check" name="An1_Cleaning" id="m_an1_c2" value="要" @Chk(Model.An1_Cleaning, "要") onchange="inspOnCleaningChange(this.form)"><label for="m_an1_c2" class="btn-warn">要</label>
+                                    <input type="radio" class="btn-check" name="An1_Cleaning" id="m_an1_c3" value="実施" @Chk(Model.An1_Cleaning, "実施") onchange="inspOnCleaningChange(this.form)"><label for="m_an1_c3" class="btn-info">実施</label>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="report-th-bg">第2室</td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>スカム:</span>
+                                <div class="chip-group me-1">
+                                    <input type="radio" class="btn-check" name="An2_Scum" id="m_an2_s1" value="無" @Chk(Model.An2_Scum, "無", true)><label for="m_an2_s1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An2_Scum" id="m_an2_s2" value="少" @Chk(Model.An2_Scum, "少")><label for="m_an2_s2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An2_Scum" id="m_an2_s3" value="多" @Chk(Model.An2_Scum, "多")><label for="m_an2_s3" class="btn-ng">多</label>
+                                </div>
+                                <span>沈殿汚泥:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An2_Sludge" id="m_an2_sl1" value="無" @Chk(Model.An2_Sludge, "無")><label for="m_an2_sl1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="An2_Sludge" id="m_an2_sl2" value="少" @Chk(Model.An2_Sludge, "少", true)><label for="m_an2_sl2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="An2_Sludge" id="m_an2_sl3" value="多" @Chk(Model.An2_Sludge, "多")><label for="m_an2_sl3" class="btn-ng">多</label>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>清掃:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="An2_Cleaning" id="m_an2_c1" value="不要" @Chk(Model.An2_Cleaning, "不要", true) onchange="inspOnCleaningChange(this.form)"><label for="m_an2_c1" class="btn-ok">不要</label>
+                                    <input type="radio" class="btn-check" name="An2_Cleaning" id="m_an2_c2" value="要" @Chk(Model.An2_Cleaning, "要") onchange="inspOnCleaningChange(this.form)"><label for="m_an2_c2" class="btn-warn">要</label>
+                                    <input type="radio" class="btn-check" name="An2_Cleaning" id="m_an2_c3" value="実施" @Chk(Model.An2_Cleaning, "実施") onchange="inspOnCleaningChange(this.form)"><label for="m_an2_c3" class="btn-info">実施</label>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                @if (en[2] && isSed3)
+                {
+                    <!-- 槽3が「処理水槽／沈殿槽」の場合：専用項目（沈殿汚泥・スカム返送） -->
+                    <tr>
+                        <th class="report-th-bg">@chamber3Name</th>
+                        <td colspan="3" class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>沈殿汚泥: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_SedSludge" id="m_assl1" value="無" @Chk(Model.Aero_SedSludge, "無", true)><label for="m_assl1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Aero_SedSludge" id="m_assl2" value="有" @Chk(Model.Aero_SedSludge, "有")><label for="m_assl2" class="btn-ng">有</label></div></div>
+                                <div>スカム返送: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_ScumReturn" id="m_asr1" value="無" @Chk(Model.Aero_ScumReturn, "無", true)><label for="m_asr1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Aero_ScumReturn" id="m_asr2" value="有" @Chk(Model.Aero_ScumReturn, "有")><label for="m_asr2" class="btn-warn">有</label></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                else if (en[2] && lay3 == SampleJokaso.Core.Entities.ChamberKinds.Carrier)
+                {
+                    <!-- 担体流動ベースの槽3：担体流動槽の項目（報告書と同じ：担体の流出・ばっ気状況・ろ材汚泥・移送水量・計量器・パイプ内部汚れ） -->
+                    <tr>
+                        <th class="report-th-bg">@chamber3Name</th>
+                        <td colspan="3" class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>担体の流出: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Outflow" id="m_aco1" value="無" @Chk(Model.Aero_Outflow, "無", true)><label for="m_aco1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Aero_Outflow" id="m_aco2" value="有" @Chk(Model.Aero_Outflow, "有")><label for="m_aco2" class="btn-ng">有</label></div></div>
+                                <div>ばっ気状況: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Status" id="m_acs1" value="良" @Chk(Model.Aero_Status, "良", true)><label for="m_acs1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Status" id="m_acs2" value="詰り" @Chk(Model.Aero_Status, "詰り")><label for="m_acs2" class="btn-ng">詰り</label><input type="radio" class="btn-check" name="Aero_Status" id="m_acs3" value="停止" @Chk(Model.Aero_Status, "停止")><label for="m_acs3" class="btn-ng">停止</label></div></div>
+                                <div>ろ材汚泥: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Filter" id="m_acf1" value="良" @Chk(Model.Aero_Filter, "良", true)><label for="m_acf1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Filter" id="m_acf2" value="逆洗" @Chk(Model.Aero_Filter, "逆洗")><label for="m_acf2" class="btn-warn">逆洗</label></div></div>
+                                <div>移送水量: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Transfer" id="m_act1" value="良" @Chk(Model.Aero_Transfer, "良", true)><label for="m_act1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Transfer" id="m_act2" value="調整" @Chk(Model.Aero_Transfer, "調整")><label for="m_act2" class="btn-warn">調整</label><input type="radio" class="btn-check" name="Aero_Transfer" id="m_act3" value="停止" @Chk(Model.Aero_Transfer, "停止")><label for="m_act3" class="btn-ng">停止</label></div> (<input type="text" name="Aero_TransferRate" class="input-line" value="@Model.Aero_TransferRate" style="width: 25px !important;" placeholder="l/min" /> l/min)</div>
+                                <div>計量器・パイプ内部汚れ: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Meter" id="m_acm1" value="良" @Chk(Model.Aero_Meter, "良", true)><label for="m_acm1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Meter" id="m_acm2" value="洗浄" @Chk(Model.Aero_Meter, "洗浄")><label for="m_acm2" class="btn-warn">洗浄</label></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                else if (en[2])
+                {
+                    <tr>
+                        <th class="report-th-bg">@chamber3Name</th>
+                        <td colspan="3" class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>ろ材汚れ: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Filter" id="m_af1" value="良" @Chk(Model.Aero_Filter, "良", true)><label for="m_af1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Filter" id="m_af2" value="逆洗" @Chk(Model.Aero_Filter, "逆洗")><label for="m_af2" class="btn-warn">逆洗</label></div></div>
+                                <div>移送水量: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Transfer" id="m_at1" value="良" @Chk(Model.Aero_Transfer, "良", true)><label for="m_at1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Transfer" id="m_at2" value="調整" @Chk(Model.Aero_Transfer, "調整")><label for="m_at2" class="btn-warn">調整</label><input type="radio" class="btn-check" name="Aero_Transfer" id="m_at3" value="停止" @Chk(Model.Aero_Transfer, "停止")><label for="m_at3" class="btn-ng">停止</label></div> (<input type="text" name="Aero_TransferRate" class="input-line" value="@Model.Aero_TransferRate" style="width: 25px !important;" placeholder="l/min" /> l/min)</div>
+                                <div>ばっ気状況: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Status" id="m_ast1" value="良" @Chk(Model.Aero_Status, "良", true)><label for="m_ast1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Status" id="m_ast2" value="詰り" @Chk(Model.Aero_Status, "詰り")><label for="m_ast2" class="btn-ng">詰り</label><input type="radio" class="btn-check" name="Aero_Status" id="m_ast3" value="停止" @Chk(Model.Aero_Status, "停止")><label for="m_ast3" class="btn-ng">停止</label></div></div>
+                                <div>パイプ汚れ: <div class="chip-group"><input type="radio" class="btn-check" name="Aero_Meter" id="m_am1" value="良" @Chk(Model.Aero_Meter, "良", true)><label for="m_am1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Aero_Meter" id="m_am2" value="洗浄" @Chk(Model.Aero_Meter, "洗浄")><label for="m_am2" class="btn-warn">洗浄</label></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                @if (en[3] && lay4 == SampleJokaso.Core.Entities.ChamberKinds.Contact)
+                {
+                    <!-- 槽4が「接触ばっ気槽」の場合：接触ばっ気用の項目（ろ材汚れ・移送水量・ばっ気状況・パイプ汚れ） -->
+                    <tr>
+                        <th class="report-th-bg">@chamber4Name</th>
+                        <td colspan="3" class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>ろ材汚れ: <div class="chip-group"><input type="radio" class="btn-check" name="Ch4_Filter" id="m_c4f1" value="良" @Chk(Model.Ch4_Filter, "良", true)><label for="m_c4f1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Ch4_Filter" id="m_c4f2" value="逆洗" @Chk(Model.Ch4_Filter, "逆洗")><label for="m_c4f2" class="btn-warn">逆洗</label></div></div>
+                                <div>移送水量: <div class="chip-group"><input type="radio" class="btn-check" name="Ch4_Transfer" id="m_c4t1" value="良" @Chk(Model.Ch4_Transfer, "良", true)><label for="m_c4t1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Ch4_Transfer" id="m_c4t2" value="調整" @Chk(Model.Ch4_Transfer, "調整")><label for="m_c4t2" class="btn-warn">調整</label><input type="radio" class="btn-check" name="Ch4_Transfer" id="m_c4t3" value="停止" @Chk(Model.Ch4_Transfer, "停止")><label for="m_c4t3" class="btn-ng">停止</label></div> (<input type="text" name="Ch4_TransferRate" class="input-line" value="@Model.Ch4_TransferRate" style="width: 25px !important;" placeholder="l/min" /> l/min)</div>
+                                <div>ばっ気状況: <div class="chip-group"><input type="radio" class="btn-check" name="Ch4_Status" id="m_c4s1" value="良" @Chk(Model.Ch4_Status, "良", true)><label for="m_c4s1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Ch4_Status" id="m_c4s2" value="詰り" @Chk(Model.Ch4_Status, "詰り")><label for="m_c4s2" class="btn-ng">詰り</label><input type="radio" class="btn-check" name="Ch4_Status" id="m_c4s3" value="停止" @Chk(Model.Ch4_Status, "停止")><label for="m_c4s3" class="btn-ng">停止</label></div></div>
+                                <div>パイプ汚れ: <div class="chip-group"><input type="radio" class="btn-check" name="Ch4_Meter" id="m_c4m1" value="良" @Chk(Model.Ch4_Meter, "良", true)><label for="m_c4m1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Ch4_Meter" id="m_c4m2" value="洗浄" @Chk(Model.Ch4_Meter, "洗浄")><label for="m_c4m2" class="btn-warn">洗浄</label></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                else if (en[3] && lay4 == SampleJokaso.Core.Entities.ChamberKinds.Separator)
+                {
+                    <!-- 担体流動ベースの槽4：高速固液分離槽の項目（報告書と同じ：担体の流出・返送水量・水位の上昇・逆洗タイマー） -->
+                    <tr>
+                        <th class="report-th-bg">@chamber4Name</th>
+                        <td colspan="3" class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>担体の流出: <div class="chip-group"><input type="radio" class="btn-check" name="Sed_Sludge" id="m_cs4o1" value="無" @Chk(Model.Sed_Sludge, "無", true)><label for="m_cs4o1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Sed_Sludge" id="m_cs4o2" value="有" @Chk(Model.Sed_Sludge, "有")><label for="m_cs4o2" class="btn-ng">有</label></div></div>
+                                <div>返送水量: <div class="chip-group"><input type="radio" class="btn-check" name="Sed_Return" id="m_cs4r1" value="良" @ChkIn(Model.Sed_Return, "良", new[] { "良", "調整", "停止" })><label for="m_cs4r1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Sed_Return" id="m_cs4r2" value="調整" @ChkIn(Model.Sed_Return, "調整", new[] { "良", "調整", "停止" })><label for="m_cs4r2" class="btn-warn">調整</label><input type="radio" class="btn-check" name="Sed_Return" id="m_cs4r3" value="停止" @ChkIn(Model.Sed_Return, "停止", new[] { "良", "調整", "停止" })><label for="m_cs4r3" class="btn-ng">停止</label></div></div>
+                                <div>水位の上昇: <div class="chip-group"><input type="radio" class="btn-check" name="Sed_Level" id="m_cs4l1" value="無" @Chk(Model.Sed_Level, "無", true)><label for="m_cs4l1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Sed_Level" id="m_cs4l2" value="有" @Chk(Model.Sed_Level, "有")><label for="m_cs4l2" class="btn-ng">有</label></div></div>
+                                <div>逆洗タイマー: 1日 <input type="text" inputmode="numeric" class="cell-input" style="width:38px;text-align:center;" name="Sed_BwCount" value="@Model.Sed_BwCount" /> 回 <input type="text" inputmode="numeric" class="cell-input" style="width:38px;text-align:center;" name="Sed_BwMinutes" value="@Model.Sed_BwMinutes" /> 分運転</div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                else if (en[3])
+                {
+                    <tr>
+                        <th class="report-th-bg">@chamber4Name</th>
+                        <td colspan="3" class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>沈殿汚泥: <div class="chip-group"><input type="radio" class="btn-check" name="Sed_Sludge" id="m_ssl1" value="無" @Chk(Model.Sed_Sludge, "無", true)><label for="m_ssl1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Sed_Sludge" id="m_ssl2" value="有" @Chk(Model.Sed_Sludge, "有")><label for="m_ssl2" class="btn-ng">有</label></div></div>
+                                <div>スカム返送: <div class="chip-group"><input type="radio" class="btn-check" name="Sed_Return" id="m_sr1" value="無" @Chk(Model.Sed_Return, "無", true)><label for="m_sr1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Sed_Return" id="m_sr2" value="有" @Chk(Model.Sed_Return, "有")><label for="m_sr2" class="btn-warn">有</label></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                @foreach (var ex in extraRows.Where(x => x.Enabled))
+                {
+                    if (ex.IsSed)
+                    {
+                    <!-- 槽5・槽6（追加槽）が「処理水槽／沈殿槽」の場合：専用項目（沈殿汚泥・スカム返送） -->
+                    <tr>
+                        <th colspan="2" class="report-th-bg">@ex.Name</th>
+                        <td colspan="2" class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>沈殿汚泥: <div class="chip-group"><input type="radio" class="btn-check" name="Ch@(ex.N)_Sludge" id="m_ch@(ex.N)_ssl1" value="無" @Chk(ex.Sludge, "無", true)><label for="m_ch@(ex.N)_ssl1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Ch@(ex.N)_Sludge" id="m_ch@(ex.N)_ssl2" value="有" @Chk(ex.Sludge, "有")><label for="m_ch@(ex.N)_ssl2" class="btn-ng">有</label></div></div>
+                                <div>スカム返送: <div class="chip-group"><input type="radio" class="btn-check" name="Ch@(ex.N)_ScumReturn" id="m_ch@(ex.N)_sr1" value="無" @Chk(ex.ScumReturn, "無", true)><label for="m_ch@(ex.N)_sr1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Ch@(ex.N)_ScumReturn" id="m_ch@(ex.N)_sr2" value="有" @Chk(ex.ScumReturn, "有")><label for="m_ch@(ex.N)_sr2" class="btn-warn">有</label></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                    continue;
+                    }
+                    <!-- 槽5・槽6（追加槽）：汎用項目（スカム・沈殿汚泥・清掃） -->
+                    <tr>
+                        <th colspan="2" class="report-th-bg">@ex.Name</th>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>スカム:</span>
+                                <div class="chip-group me-1">
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Scum" id="m_ch@(ex.N)_s1" value="無" @Chk(ex.Scum, "無", true)><label for="m_ch@(ex.N)_s1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Scum" id="m_ch@(ex.N)_s2" value="少" @Chk(ex.Scum, "少")><label for="m_ch@(ex.N)_s2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Scum" id="m_ch@(ex.N)_s3" value="多" @Chk(ex.Scum, "多")><label for="m_ch@(ex.N)_s3" class="btn-ng">多</label>
+                                </div>
+                                <span>沈殿汚泥:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Sludge" id="m_ch@(ex.N)_sl1" value="無" @Chk(ex.Sludge, "無", true)><label for="m_ch@(ex.N)_sl1" class="btn-ok">無</label>
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Sludge" id="m_ch@(ex.N)_sl2" value="少" @Chk(ex.Sludge, "少")><label for="m_ch@(ex.N)_sl2" class="btn-warn">少</label>
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Sludge" id="m_ch@(ex.N)_sl3" value="多" @Chk(ex.Sludge, "多")><label for="m_ch@(ex.N)_sl3" class="btn-ng">多</label>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <span>清掃:</span>
+                                <div class="chip-group">
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Cleaning" id="m_ch@(ex.N)_c1" value="不要" @Chk(ex.Cleaning, "不要", true) onchange="inspOnCleaningChange(this.form)"><label for="m_ch@(ex.N)_c1" class="btn-ok">不要</label>
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Cleaning" id="m_ch@(ex.N)_c2" value="要" @Chk(ex.Cleaning, "要") onchange="inspOnCleaningChange(this.form)"><label for="m_ch@(ex.N)_c2" class="btn-warn">要</label>
+                                    <input type="radio" class="btn-check" name="Ch@(ex.N)_Cleaning" id="m_ch@(ex.N)_c3" value="実施" @Chk(ex.Cleaning, "実施") onchange="inspOnCleaningChange(this.form)"><label for="m_ch@(ex.N)_c3" class="btn-info">実施</label>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                <tr>
+                    <th class="report-th-bg">消毒槽</th>
+                    <td colspan="3" class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>薬剤補給: <div class="chip-group"><input type="radio" class="btn-check" name="Dis_Chemical" id="m_dc1" value="有" @Chk(Model.Dis_Chemical, "有")><label for="m_dc1" class="btn-ok">有</label><input type="radio" class="btn-check" name="Dis_Chemical" id="m_dc2" value="補給" @Chk(Model.Dis_Chemical, "補給", true)><label for="m_dc2" class="btn-warn">補給</label></div> (<input type="text" name="Dis_ChemicalAmount" class="input-line" value="@Model.Dis_ChemicalAmount" style="width: 25px !important;" placeholder="0.5" /> kg)</div>
+                            <div>堆積汚泥: <div class="chip-group"><input type="radio" class="btn-check" name="Dis_Sludge" id="m_dsl1" value="無" @Chk(Model.Dis_Sludge, "無", true)><label for="m_dsl1" class="btn-ok">無</label><input type="radio" class="btn-check" name="Dis_Sludge" id="m_dsl2" value="有" @Chk(Model.Dis_Sludge, "有")><label for="m_dsl2" class="btn-ng">有</label></div></div>
+                            <div>放流管の状況: <div class="chip-group"><input type="radio" class="btn-check" name="Dis_Pipe" id="m_dp1" value="良" @Chk(Model.Dis_Pipe, "良", true)><label for="m_dp1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Dis_Pipe" id="m_dp2" value="水位高い" @Chk(Model.Dis_Pipe, "水位高い")><label for="m_dp2" class="btn-warn">水位高い</label></div></div>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+
+        <!-- 〔3. 装置の点検〕 -->
+        <div class="fw-bold mb-1" style="font-size: 0.72rem;">〔装置の点検〕</div>
+        <table class="report-table compact-report-table">
+            <colgroup>
+                <col style="width: 16%;">
+                <col style="width: 84%;">
+            </colgroup>
+            <tbody>
+                <tr>
+                    <th class="report-th-bg">ブロワー</th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>エレメント: <div class="chip-group"><input type="radio" class="btn-check" name="Blower_Element" id="m_be1" value="良" @Chk(Model.Blower_Element, "良", true)><label for="m_be1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Blower_Element" id="m_be2" value="清掃" @Chk(Model.Blower_Element, "清掃")><label for="m_be2" class="btn-warn">清掃</label><input type="radio" class="btn-check" name="Blower_Element" id="m_be3" value="交換" @Chk(Model.Blower_Element, "交換")><label for="m_be3" class="btn-ng">交換</label></div></div>
+                            <div class="bp-parts-line">補修部品(<div class="chip-group chip-tap">@for (int i = 0; i < bpOptions.Length; i++){bool isChecked = bpName == bpOptions[i] || (bpName.Length == 0 && i == 0);<input type="radio" class="btn-check" name="Blower_PartsName" id="m_bpn@(i + 1)" value="@bpOptions[i]" @(isChecked ? "checked" : "")><label for="m_bpn@(i + 1)" class="btn-info">@bpOptions[i]</label>}<input type="radio" class="btn-check bp-other-radio" name="Blower_PartsName" id="m_bpnx" value="@SampleJokaso.Core.Entities.InspectionInputViewModel.BlowerPartsOtherValue" @(bpIsOther ? "checked" : "") onchange="var t = this.parentNode.querySelector('.bp-other-input'); setTimeout(function () { t.focus(); }, 0);"><label for="m_bpnx" class="btn-info" title="選択肢に無い部品名を手入力">その他</label><input type="text" name="Blower_PartsNameOther" class="input-line bp-other-input" value="@(bpIsOther ? bpName : "")" maxlength="30" style="width: 70px !important;" placeholder="部品名を入力" /></div>): <div class="chip-group"><input type="radio" class="btn-check" name="Blower_Parts" id="m_bp1" value="良" @Chk(Model.Blower_Parts, "良", true) onchange="inspOnBlowerPartsChange(this)"><label for="m_bp1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Blower_Parts" id="m_bp3" value="不良" @Chk(Model.Blower_Parts, "不良") onchange="inspOnBlowerPartsChange(this)"><label for="m_bp3" class="btn-ng">不良</label><input type="radio" class="btn-check" name="Blower_Parts" id="m_bp2" value="交換" @Chk(Model.Blower_Parts, "交換") onchange="inspOnBlowerPartsChange(this)"><label for="m_bp2" class="btn-warn">交換</label></div></div>
+                            <div data-blower-oil>オイル補給: <div class="chip-group"><input type="radio" class="btn-check" name="Blower_Oil" id="m_bo1" value="良" @Chk(Model.Blower_Oil, "良")><label for="m_bo1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Blower_Oil" id="m_bo2" value="補給" @Chk(Model.Blower_Oil, "補給")><label for="m_bo2" class="btn-warn">補給</label></div></div>
+                        </div>
+                    </td>
+                </tr>
+                @if (recircEnabled)
+                {
+                    <tr>
+                        <th class="report-th-bg">循環移送量</th>
+                        <td class="text-start ps-1">
+                            <div class="flex-controls">
+                                <div>移送水量: <div class="chip-group"><input type="radio" class="btn-check" name="Recirc_Transfer" id="m_rt1" value="良" @Chk(Model.Recirc_Transfer, "良", true)><label for="m_rt1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Recirc_Transfer" id="m_rt2" value="調整" @Chk(Model.Recirc_Transfer, "調整")><label for="m_rt2" class="btn-warn">調整</label><input type="radio" class="btn-check" name="Recirc_Transfer" id="m_rt3" value="停止" @Chk(Model.Recirc_Transfer, "停止")><label for="m_rt3" class="btn-ng">停止</label></div> (<input type="text" name="Recirc_TransferRate" class="input-line" value="@Model.Recirc_TransferRate" style="width: 25px !important;" placeholder="l/min" /> l/min)</div>
+                                <div>パイプ汚れ: <div class="chip-group"><input type="radio" class="btn-check" name="Recirc_Meter" id="m_rm1" value="良" @Chk(Model.Recirc_Meter, "良", true)><label for="m_rm1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Recirc_Meter" id="m_rm2" value="洗浄" @Chk(Model.Recirc_Meter, "洗浄")><label for="m_rm2" class="btn-warn">洗浄</label></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                @if (rawPumpEnabled)
+                {
+                <tr>
+                    <th class="report-th-bg">原水ポンプ</th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>運転状況: <div class="chip-group"><input type="radio" class="btn-check" name="Pump_RawStatus" id="m_prs1" value="良" @Chk(Model.Pump_RawStatus, "良")><label for="m_prs1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Pump_RawStatus" id="m_prs2" value="不良" @Chk(Model.Pump_RawStatus, "不良") onchange="inspOnPumpFaultChange(this)"><label for="m_prs2" class="btn-ng">不良</label></div></div>
+                            <div>フロートスイッチ: <div class="chip-group"><input type="radio" class="btn-check" name="Pump_RawFloat" id="m_prf1" value="良" @Chk(Model.Pump_RawFloat, "良")><label for="m_prf1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Pump_RawFloat" id="m_prf2" value="調整" @Chk(Model.Pump_RawFloat, "調整")><label for="m_prf2" class="btn-warn">調整</label></div></div>
+                        </div>
+                    </td>
+                </tr>
+                }
+                @if (outPumpEnabled)
+                {
+                <tr>
+                    <th class="report-th-bg">放流ポンプ</th>
+                    <td class="text-start ps-1">
+                        <div class="flex-controls">
+                            <div>運転状況: <div class="chip-group"><input type="radio" class="btn-check" name="Pump_OutStatus" id="m_pos1" value="良" @Chk(Model.Pump_OutStatus, "良")><label for="m_pos1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Pump_OutStatus" id="m_pos2" value="不良" @Chk(Model.Pump_OutStatus, "不良") onchange="inspOnPumpFaultChange(this)"><label for="m_pos2" class="btn-ng">不良</label></div></div>
+                            <div>フロートスイッチ: <div class="chip-group"><input type="radio" class="btn-check" name="Pump_OutFloat" id="m_pof1" value="良" @Chk(Model.Pump_OutFloat, "良")><label for="m_pof1" class="btn-ok">良</label><input type="radio" class="btn-check" name="Pump_OutFloat" id="m_pof2" value="調整" @Chk(Model.Pump_OutFloat, "調整")><label for="m_pof2" class="btn-warn">調整</label></div></div>
+                        </div>
+                    </td>
+                </tr>
+                }
+            </tbody>
+        </table>
+
+        <!-- 〔4. 総合判定〕 -->
+        <div class="fw-bold mb-1" style="font-size: 0.72rem;">〔総合判定〕</div>
+        <div class="summary-card">
+            @* 複数選択（チェックボックス）。同名 name で複数値を送っても ASP.NET Core の標準モデルバインダーは
+               先頭の1件しか string プロパティに拾わないため、チェック項目は OverallStatus とは別名にしておき、
+               送信直前に JS（submitModalInspectionForm）でカンマ区切りに結合して隠しフィールド OverallStatus に反映する *@
+            <input type="hidden" name="OverallStatus" value="@Model.OverallStatus" />
+            <div class="d-flex justify-content-around mb-2 flex-wrap" style="font-size: 0.72rem;">
+                <label class="fw-bold cursor-pointer">
+                    <input type="checkbox" name="OverallStatusOption" value="異常なし" @ChkMulti(Model.OverallStatus, "異常なし", true)> 異常なし
+                </label>
+                <label class="fw-bold cursor-pointer">
+                    <input type="checkbox" name="OverallStatusOption" value="要修繕・異常有り" @ChkMulti(Model.OverallStatus, "要修繕・異常有り")> 要修繕・異常有り
+                </label>
+                <label class="fw-bold cursor-pointer">
+                    <input type="checkbox" name="OverallStatusOption" value="汚泥引き抜き" @ChkMulti(Model.OverallStatus, "汚泥引き抜き") onchange="inspOnSludgeToggle(this)"> 汚泥引き抜き必要
+                </label>
+                <label class="fw-bold cursor-pointer">
+                    <input type="checkbox" name="OverallStatusOption" value="ブロワ不良" @ChkMulti(Model.OverallStatus, "ブロワ不良") onchange="inspOnBlowerBadToggle(this)"> ブロワ不良
+                </label>
+            </div>
+
+            @if ((ViewBag.BlowerModels as List<string>) is { Count: > 0 } blowerModels)
+            {
+                @* ブロワー不良のときだけ出る。選ぶと、メモの「型番：」のあとに入る（そのあと、メモで、自由に直せる） *@
+                @* 記事欄とまぎれないよう、オレンジの枠で囲む（PDFには出ない。型番は、メモに書き込まれて、PDFに出る） *@
+                <div class="mb-2 blower-fault-box" data-blower-picker style="display:none; border: 2px solid #f59e0b; background: #fffbeb; border-radius: 10px; padding: 8px 10px;">
+                    <div class="fw-bold mb-1" style="font-size: 0.85rem; color: #92400e;">⚠ ブロワ不良の記録</div>
+                    <div class="d-flex align-items-center gap-2 mb-2 flex-wrap" style="font-size: 0.8rem; color: #78350f;">
+                        <span class="fw-bold">代替機：</span>
+                        <span class="chip-group">
+                            <input type="radio" class="btn-check" name="_SpareBlower" id="m_spare1" value="yes" onchange="inspOnSpareChange(this)"><label for="m_spare1" class="btn-ok">あり（設置した）</label>
+                            <input type="radio" class="btn-check" name="_SpareBlower" id="m_spare2" value="no" onchange="inspOnSpareChange(this)"><label for="m_spare2" class="btn-ng">なし（ばっ気・移送が止まる）</label>
+                        </span>
+                    </div>
+                    <select class="form-select form-select-sm" style="border-color: #d97706;" onchange="inspPickBlowerModel(this)" aria-label="ブロワーの型番を選ぶ">
+                        <option value="">ブロワーの型番を選ぶ（選んだあと、メモで直せます）</option>
+                        @foreach (var bm in blowerModels)
+                        {
+                            <option value="@bm">@bm</option>
+                        }
+                    </select>
+                </div>
+            }
+
+            <div class="fw-bold" style="font-size: 0.72rem; color: #475569; margin-bottom: 2px;">所見・特記事項メモ</div>
+            <textarea name="Remarks" class="form-control form-control-sm border-0 bg-transparent p-0" rows="3" style="font-size: 1.1rem; line-height: 1.4;" placeholder="所見・特記事項メモ">@Model.Remarks</textarea>
+
+            <div class="text-end fw-bold mt-1" style="font-size: 0.72rem;">
+                担当者：
+                <select name="InspectorName" class="form-select form-select-sm d-inline-block w-auto border-0 fw-bold bg-transparent p-0 px-1" style="font-size: 0.72rem;">
+                    @foreach (var name in inspectors)
+                    {
+                        <option value="@name" selected="@(name == currentInspector ? "selected" : null)">@name</option>
+                    }
+                </select>
+            </div>
+        </div>
+
+        <!-- 判定用隠しフィールド -->
+        <input type="hidden" id="modalActionType" name="actionType" value="save" />
+
+        <!-- 保存・印刷ボタンエリア -->
+        <div class="d-flex gap-2 compact-form-action mt-2">
+            <button type="submit" onclick="document.getElementById('modalActionType').value='save'" class="btn btn-outline-secondary w-40 py-1 fw-bold" style="font-size: 0.8rem;">
+                保存のみ
+            </button>
+            <button type="submit" onclick="document.getElementById('modalActionType').value='print'" class="btn btn-primary w-60 py-1 fw-bold shadow-sm" style="font-size: 0.85rem; background-color: #0284c7; border-color: #0284c7;">
+                📄 保存してPDF発行・印刷
+            </button>
+            @if (User.IsInRole("Administrator") && ViewBag.RecordExists is true)
+            {
+                <button type="button" onclick="deleteInspectionRecord()" class="btn btn-outline-danger py-1 fw-bold" style="font-size: 0.8rem;" title="管理者だけ。この点検の記録を、削除します（入力ミスの取り消し用）">🗑 削除</button>
+            }
+        </div>
+
+    </form>
+</div>

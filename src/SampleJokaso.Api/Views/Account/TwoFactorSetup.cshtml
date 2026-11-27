@@ -1,0 +1,64 @@
+@{
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>2段階認証の登録 - 浄化槽 点検管理（サンプル）</title>
+    <style>
+        body { margin: 0; font-family: "Noto Sans JP", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif; background: #eef2f7; color: #1e293b; }
+        .wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+        .card { width: 100%; max-width: 440px; background: #fff; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.08); padding: 26px 22px; }
+        h1 { font-size: 1.25rem; margin: 0 0 4px; }
+        .logo { display: block; height: 52px; width: auto; margin: 0 auto 14px; }
+        .sub { color: #64748b; font-size: .95rem; margin: 0 0 14px; }
+        ol { padding-left: 1.3em; margin: 0 0 12px; line-height: 1.7; }
+        .qr { text-align: center; margin: 10px 0; }
+        .qr svg { width: 220px; height: 220px; }
+        .key { font-family: ui-monospace, Consolas, monospace; background: #f1f5f9; padding: 8px 10px; border-radius: 8px; text-align: center; letter-spacing: .08em; word-break: break-all; font-size: .95rem; }
+        label.t { display: block; font-weight: 700; margin: 14px 0 6px; }
+        input[type=text] { width: 100%; box-sizing: border-box; font-size: 1.6rem; letter-spacing: .25em; text-align: center; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; }
+        .chk { display: flex; gap: 8px; align-items: center; margin-top: 14px; font-size: .95rem; }
+        a.alt { display: block; text-align: center; margin-top: 10px; padding: 12px; font-weight: 700; color: #2563eb; border: 2px solid #2563eb; border-radius: 10px; text-decoration: none; }
+        button.alt2 { background: #fff; color: #2563eb; border: 2px solid #2563eb; margin-top: 10px; padding: 10px; font-size: 1rem; }
+        button { width: 100%; margin-top: 20px; padding: 14px; font-size: 1.2rem; font-weight: 700; color: #fff; background: #2563eb; border: 0; border-radius: 10px; cursor: pointer; }
+        .err { margin-top: 14px; padding: 10px 12px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; }
+        .small { color: #64748b; font-size: .88rem; margin-top: 14px; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <form class="card" method="post" asp-controller="Account" asp-action="TwoFactorSetup" autocomplete="off">
+        <img class="logo" src="~/images/logo-d.png" alt="" />
+        <h1>2段階認証の登録</h1>
+        <p class="sub">お客様の個人情報を扱うため、ログインのときに、スマホ・タブレットの認証アプリの数字が要ります。最初の1回だけ、登録します。</p>
+        <ol>
+            <li>スマホに、認証アプリを入れます（Microsoft Authenticator がおすすめ。ほかの認証アプリでも使えます）。</li>
+            <li>アプリで、下のQRコードを読み取ります。</li>
+            <li>アプリに出た、6桁の数字を、下に入れます。</li>
+        </ol>
+        <div class="qr">@Html.Raw((string)ViewBag.Qr)</div>
+        <div class="small">この画面を、認証アプリを入れた、同じスマホ・タブレットで開いているときは、QRコードを読み取れません。次のどちらかで、登録してください。</div>
+        <a class="alt" href="@ViewBag.OtpUri">認証アプリを開いて、登録する</a>
+        <div class="small">開かないときは、アプリに、次の鍵を、手で入れてください（アプリの「設定キーを入力」）。</div>
+        <div id="secret" class="key">@ViewBag.Secret</div>
+        <button type="button" class="alt2" id="copySecret" data-key="@ViewBag.SecretRaw">鍵をコピーする</button>
+        @if (ViewBag.Error != null) { <div class="err">@ViewBag.Error</div> }
+        <label class="t" for="code">アプリに出ている6桁の数字</label>
+        <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required />
+        <label class="chk"><input type="checkbox" name="trust" value="true" checked /> この端末は、次の月曜の朝まで、数字の入力を省く</label>
+        <button type="submit">登録して、ログイン</button>
+    </form>
+</div>
+<script>
+    document.getElementById('copySecret').addEventListener('click', function () {
+        var b = this, k = b.dataset.key;
+        function done() { b.textContent = 'コピーしました'; }
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(k).then(done, function () { window.prompt('この鍵を、コピーしてください', k); });
+        else window.prompt('この鍵を、コピーしてください', k);
+    });
+</script>
+</body>
+</html>
