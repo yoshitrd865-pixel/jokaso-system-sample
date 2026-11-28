@@ -236,7 +236,7 @@ app.UseRouting();
 // サンプル版：壊れる操作・ファイルの受け付けは、だれにも使わせない
 app.Use(async (ctx, next) =>
 {
-    var why = SampleJokaso.Api.Services.SampleGuard.Reject(ctx.Request);
+    var why = await SampleJokaso.Api.Services.SampleGuard.RejectAsync(ctx.Request);
     if (why != null)
     {
         ctx.Response.StatusCode = 403;

@@ -26,16 +26,21 @@ namespace SampleJokaso.Api.Services
             "/api", "/swagger",
         };
 
-        public static string? Reject(HttpRequest req)
+        public static async Task<string?> RejectAsync(HttpRequest req)
         {
             var p = req.Path;
             foreach (var b in BlockedPrefixes)
                 if (p.StartsWithSegments(b, StringComparison.OrdinalIgnoreCase)) return "この画面は、サンプル版では使えません。";
-            if (req.HasFormContentType && (req.ContentType ?? "").StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))
-                return "サンプル版では、ファイル（写真など）は受け付けません。";
             bool read = HttpMethods.IsGet(req.Method) || HttpMethods.IsHead(req.Method) || HttpMethods.IsOptions(req.Method);
             if (!read && !p.StartsWithSegments("/hubs") && !AllowedWrites.Any(a => p.Equals(a, StringComparison.OrdinalIgnoreCase)))
                 return "この操作は、サンプル版では使えません。";
+            // 画面の保存は multipart で送られてくるので、それ自体は通す。中にファイル（写真など）が入っていたら、断る。
+            if (req.HasFormContentType && (req.ContentType ?? "").StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))
+            {
+                var form = await req.ReadFormAsync();
+                if (form.Files.Any(f => f.Length > 0))
+                    return "サンプル版では、ファイル（写真など）は受け付けません。";
+            }
             return null;
         }
     }

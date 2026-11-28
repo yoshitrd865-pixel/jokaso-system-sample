@@ -65,8 +65,25 @@ for m in re.finditer(r'<select[^>]*name="([^"]*)"[^>]*>(.*?)</select>', f, re.S)
     sel = re.search(r'<option[^>]*selected[^>]*value="([^"]*)"|<option[^>]*value="([^"]*)"[^>]*selected', m.group(2)) or re.search(r'<option[^>]*value="([^"]*)"', m.group(2))
     if sel: data.append((m.group(1), next(x for x in sel.groups() if x is not None)))
 data = [(k, v) for k, v in data if k != 'InspectionDate'] + [('InspectionDate', '2026-11-27')]
-st, b = post('/Inspection/SaveModal', data)
-check(f'点検を保存できる（{st}）', st == 200)
+
+
+def multipart(fields, files=()):
+    bd = 'smokeboundary'
+    nl = '\r\n'
+    out = b''
+    for k, v in fields:
+        out += (f'--{bd}{nl}Content-Disposition: form-data; name="{k}"{nl}{nl}{v}{nl}').encode()
+    for k, fn, content in files:
+        out += (f'--{bd}{nl}Content-Disposition: form-data; name="{k}"; filename="{fn}"{nl}'
+                f'Content-Type: application/octet-stream{nl}{nl}').encode() + content + nl.encode()
+    return out + f'--{bd}--{nl}'.encode(), f'multipart/form-data; boundary={bd}'
+
+
+# 画面と同じ送り方（FormData = multipart）で保存する
+st, b = post('/Inspection/SaveModal', *multipart(data))
+check(f'点検を保存できる（画面と同じ送り方。{st}）', st == 200)
+st, b = post('/Inspection/SaveModal', *multipart(data, [('Photos', 'a.jpg', b'x' * 10)]))
+check('写真つきの保存は、断られる', st == 403)
 
 # 帳票を見る
 st, pdf, ct = get(f'/Report/DownloadPdf?jokasoId={jid}&year=2026&month=12')
